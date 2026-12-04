@@ -97,8 +97,12 @@ namespace ZapretDesktop {
             var files=new ArrayList();long expanded=0;
             using(var stream=File.OpenRead(zip))using(var archive=new ZipArchive(stream,ZipArchiveMode.Read)) {
                 if(archive.Entries.Count>2000)throw new InvalidDataException("Слишком много файлов в архиве ядра.");
-                string prefix="";var binaries=archive.Entries.Select(x=>x.FullName.Replace('\\','/')).Where(x=>x=="bin/winws.exe" || x.EndsWith("/bin/winws.exe",StringComparison.Ordinal)).ToArray();
-                if(binaries.Length!=1)throw new InvalidDataException("Неоднозначная структура ядра.");prefix=binaries[0].Substring(0,binaries[0].Length-"bin/winws.exe".Length);
+                var binaries=archive.Entries.Select(x=>x.FullName.Replace('\\','/')).Where(path=>{
+                    var parts=path.Split('/');
+                    return (parts.Length==2 || parts.Length==3) && String.Equals(parts[parts.Length-2],"bin",StringComparison.OrdinalIgnoreCase) && EngineBinary.IsExecutable(parts[parts.Length-1]);
+                }).ToArray();
+                if(binaries.Length!=1)throw new InvalidDataException("Неоднозначная структура ядра.");
+                string prefix=binaries[0].Substring(0,binaries[0].LastIndexOf("bin/",StringComparison.OrdinalIgnoreCase));
                 foreach(var item in archive.Entries) {
                     expanded+=item.Length;if(expanded>200*1024*1024)throw new InvalidDataException("Слишком большой архив ядра.");
                     if(item.Name.Length==0)continue;

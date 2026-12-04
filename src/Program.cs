@@ -110,6 +110,7 @@ namespace ZapretDesktop {
             b.FlatAppearance.BorderSize = 0; return b;
         }
         Panel Page(string text) { return new SmoothPanel { Text = text, BackColor = background, ForeColor = Color.White, AutoScroll = false, Padding = new Padding(Px(24)) }; }
+        ScrollPage ScrollingPage(string text) {return new ScrollPage(new Padding(Px(24))){Text=text,ForeColor=Color.White};}
         TextBox Input(int x, int y, int width) { return new TextBox { Location = new Point(x,y), Size = new Size(width,32), BackColor = card, ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle }; }
         void Guard(Action action) { try { action(); } catch (Exception ex) { Error(ex); } }
         void Error(Exception ex) { Append("Ошибка: " + ex); problemNotice.ShowProblem(ex); }
@@ -394,30 +395,62 @@ namespace ZapretDesktop {
             if(automatic && !store.Settings.AutoInstallCore)return;
             if (runner.Conflict) { if(!automatic)Error(new InvalidOperationException("Сначала выключите другой обход."));else Append("Автообновление ядра отложено: запущен другой обход.");return; }
             if(!automatic && !confirmUpdate("Обновление ядра","Установить новую версию ядра "+release.Version+"?\n\nВаши настройки и списки сохранятся. Предыдущую версию можно будет вернуть."))return;
-            bool reconnect=false,switched=false;string old=store.Settings.Engine,previous=store.Settings.PreviousEngine;
+            string old=store.Settings.Engine;
             busy = true; RefreshState();
             try {
-                Exception failure=null;
-                try {
-                    using(var prepared=await updater.Prepare(release,message=>{if(!IsDisposed)updateText.Text=message;Append(message);})) {
-                        if(IsDisposed || exiting)return;
-                        if(runner.Conflict)throw new InvalidOperationException("Запущен другой обход. Повторите установку после его остановки.");
-                        await StopChecks();reconnect=runner.Running;
-                        if(reconnect)runner.Stop();InvalidateChecks("Переключаем ядро…");
-                        updater.Activate(prepared);switched=true;runner.SyncStartup(store.Current,store.Settings.Strategy);
-                        if(reconnect)await StartEngine(store.Settings.Strategy,CancellationToken.None);
-                        release=null;LoadSettings();updateText.Text="Ядро обновлено"+(reconnect?" · подключение восстановлено":"");Append(updateText.Text);
-                    }
-                } catch (Exception ex) {failure=ex;}
-                if(failure!=null) {
-                    if(switched) {
-                        try {runner.Stop();store.Settings.Engine=old;store.Settings.PreviousEngine=previous;store.Save();runner.SyncStartup(store.Current,store.Settings.Strategy);LoadSettings();}
-                        catch(Exception recovery){Append("Не удалось восстановить прежнее ядро: "+recovery.Message);}
-                    }
-                    if(reconnect && !IsDisposed && !exiting){try{await StartEngine(store.Settings.Strategy,CancellationToken.None);}catch(Exception recovery){Append("Не удалось восстановить подключение: "+recovery.Message);}}
-                    updateText.Text="Обновление не установлено. "+(store.Settings.Engine==old?"Сохранено прежнее ядро.":"Проверьте состояние ядра в журнале.");if(!IsDisposed)Error(failure);
+                using(var prepared=await updater.Prepare(release,message=>{if(!IsDisposed)updateText.Text=message;Append(message);})) {
+                    if(IsDisposed || exiting)return;
+                    bool reconnect=await SwitchCore(()=>updater.Activate(prepared));
+                    release=null;updateText.Text="Ядро обновлено"+(reconnect?" · подключение восстановлено":"");Append(updateText.Text);
                 }
-            }finally{busy=false;if(!IsDisposed)RefreshState();}
+            } catch(Exception failure) {
+                if(!IsDisposed){updateText.Text="Обновление не установлено. "+(store.Settings.Engine==old && (!runner.StartupEnabled || runner.StartupEngine==old)?"Сохранено прежнее ядро.":"Проверьте состояние ядра в журнале.");Error(failure);}
+            } finally {busy=false;if(!IsDisposed)RefreshState();}
+        }
+        async Task RollbackCore() {
+            if(busy || scanning || starting || checkingUpdates || testing || domainEditor.Dirty || String.IsNullOrEmpty(store.Settings.PreviousEngine))return;
+            busy=true;RefreshState();
+            try {
+                bool reconnect=await SwitchCore(updater.Rollback);
+                release=null;updateText.Text="Возвращено ядро "+Updater.Version(store.Current)+(reconnect?" · подключение восстановлено":"");Append(updateText.Text);
+            } catch(Exception failure) {
+                if(!IsDisposed)Error(failure);
+            } finally {busy=false;if(!IsDisposed)RefreshState();}
+        }
+        async Task<bool> SwitchCore(Action activate) {
+            await StopChecks();runner.RefreshStartup();
+            if(runner.Conflict)throw new InvalidOperationException("Запущен другой обход. Повторите операцию после его остановки.");
+            bool reconnect=runner.Running,startup=runner.StartupEnabled,switched=false,startAttempted=false;
+            string old=store.Settings.Engine,previous=store.Settings.PreviousEngine,oldStrategy=store.Settings.Strategy;
+            bool oldAutoInstall=store.Settings.AutoInstallCore;
+            Exception failure;
+            try {
+                await Task.Run(activate);switched=true;
+                InvalidateChecks("Переключаем ядро…");
+                if(reconnect && !startup)await Task.Run(()=>runner.Stop());
+                await Task.Run(()=>runner.SyncStartup(store.Current,store.Settings.Strategy));
+                if(reconnect) {
+                    if(startup) {
+                        await EngineRunner.WaitForReady(()=>runner.Running,()=>runner.Ready,CancellationToken.None);
+                        activeStrategy=store.Settings.Strategy;
+                    } else {
+                        startAttempted=true;
+                        await StartEngine(store.Settings.Strategy,CancellationToken.None);
+                    }
+                }
+                LoadSettings();return reconnect;
+            } catch(Exception ex){failure=ex;}
+            if(switched) {
+                try {
+                    store.Settings.Engine=old;store.Settings.PreviousEngine=previous;store.Settings.Strategy=oldStrategy;store.Settings.AutoInstallCore=oldAutoInstall;store.Save();
+                    if(startup && runner.StartupEngine!=old)await Task.Run(()=>runner.SyncStartup(store.Current,store.Settings.Strategy));
+                    if(!startup && startAttempted && runner.Running)await Task.Run(()=>runner.Stop());
+                    activeStrategy=oldStrategy;LoadSettings();
+                } catch(Exception recovery){Append("Не удалось восстановить прежнее ядро: "+recovery.Message);}
+            }
+            if(reconnect && !runner.Running && !IsDisposed && !exiting){try{await StartEngine(store.Settings.Strategy,CancellationToken.None);}catch(Exception recovery){Append("Не удалось восстановить подключение: "+recovery.Message);}}
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            return false;
         }
         void RefreshState() {
             if (IsDisposed || Disposing || domainEditor==null || domainEditor.IsDisposed) return;
@@ -447,7 +480,7 @@ namespace ZapretDesktop {
             dashboard.Cancel.Enabled = scanning && scanCancellation!=null && !scanCancellation.IsCancellationRequested;
             dashboard.Dns.Enabled = !busy && !starting && !scanning && !dnsBusy;
             check.Enabled = !busy && !scanning && !checkingUpdates; install.Enabled = !external && !busy && !scanning && !starting && !checkingUpdates && !testing && !domainEditor.Dirty && release != null;
-            rollback.Enabled = !on && !external && !busy && !scanning && !starting && !checkingUpdates && !testing && !domainEditor.Dirty && !String.IsNullOrEmpty(store.Settings.PreviousEngine);
+            rollback.Enabled = !external && !busy && !scanning && !starting && !checkingUpdates && !testing && !domainEditor.Dirty && !String.IsNullOrEmpty(store.Settings.PreviousEngine);
             autoCheck.Enabled = !busy && !checkingUpdates && !store.Settings.AutoInstallCore;autoInstallCore.Enabled=!busy && !checkingUpdates; runChecks.Enabled = !busy && !starting && !scanning && !testing;
             appUpdateCard.Action.Enabled = !appUpdates.Working && !busy && !starting && !scanning && !dnsBusy && (appUpdates.Release==null || !domainEditor.Dirty);
             appUpdateCard.Render(appUpdates,appUpdates.Release!=null && domainEditor.Dirty && !appUpdates.Working?"Сохраните изменения в «Дополнительно», чтобы обновиться.":null);
@@ -480,6 +513,10 @@ namespace ZapretDesktop {
             if(busy || starting || scanning || dnsBusy || appUpdates.Working || domainEditor.Dirty)return;
             if(automatic && !store.Settings.AutoInstallShell)return;
             if(automatic && appUpdates.ManualVersion)return;
+            if(!ShellUpdates.SupportsEngine(appUpdates.Release.Version,store.Current)) {
+                appUpdates.Fail("Этой версии ByPass нужно ядро 1.10.x. Сначала верните его в карточке ядра или установите старый выпуск в отдельную папку.");
+                return;
+            }
             bool downgrade=new Version(appUpdates.Release.Version)<new Version(ShellUpdates.Current);
             if(!automatic && !confirmUpdate("Установка ByPass","Установить оболочку версии "+appUpdates.Release.Version+"?\n\n"+(downgrade?"Это откат: старые версии могут не поддерживать новые функции и настройки.\n":"")+(appUpdates.ManualVersion?"Обходы и автозапуск будут выключены. Автоустановка обновлений будет выключена.\n":"")+"Приложение перезапустится. Настройки сохранятся; для ручной установки создаётся их резервная копия."))return;
             await ApplyShell();

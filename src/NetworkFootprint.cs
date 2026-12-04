@@ -37,7 +37,7 @@ namespace ZapretDesktop {
                 foreach(string name in new[]{"winws","winws2","goodbyedpi","ciadpi","ByPass.EngineHost"})foreach(var process in Process.GetProcessesByName(name))using(process){
                     string image="";try{image=HostWire.Image(process.Id);}catch(InvalidOperationException){continue;}catch(System.ComponentModel.Win32Exception){}
                     bool own=OwnImage(image);if(own)result.OwnComponents++;else result.ExternalComponents++;
-                    if(!own && name=="winws")result.HasExternalZapret=true;
+                    if(!own && (name=="winws" || name=="winws2"))result.HasExternalZapret=true;
                     result.Items.Add((own?"ByPass: ":"Другой обход: ")+"процесс "+process.ProcessName+" · PID "+process.Id);
                 }
                 using(var services=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services",false)) {

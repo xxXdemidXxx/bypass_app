@@ -30,18 +30,22 @@ namespace ZapretDesktop {
             host=host.TrimEnd('.').ToLowerInvariant();
             return Domains(options).Split(',').Any(x=>host==x || host.EndsWith("."+x,StringComparison.Ordinal));
         }
-        internal static void Apply(List<string> tokens,ScopeOptions options) {
+        internal static void Apply(List<string> tokens,ScopeOptions options,bool modern=false) {
             if(options==null || !options.Strict)return;
             if(!options.YouTube && !options.Discord)throw new InvalidDataException("Нет включённых сервисов.");
-            int first=tokens.FindIndex(x=>x.StartsWith("--filter-",StringComparison.Ordinal));
+            int first=Strategy.ProfileStart(tokens,modern);
             if(first<0 || tokens.Any(x=>x.StartsWith("--wf-raw",StringComparison.Ordinal)))throw new InvalidDataException("Стратегия не поддерживает ограничение сервисов.");
-            var result=tokens.Take(first).Select(x=>x.StartsWith("--wf-tcp=")?"--wf-tcp=80,443"+(options.Discord?",2053,2083,2087,2096,8443":""):x.StartsWith("--wf-udp=")?"--wf-udp=443"+(options.Discord && options.Voice?",19294-19344,50000-50100":""):x).ToList();
+            string tcp=modern?"--wf-tcp-out=":"--wf-tcp=",udp=modern?"--wf-udp-out=":"--wf-udp=";
+            var result=tokens.Take(first).Select(x=>x.StartsWith(tcp)?tcp+"80,443"+(options.Discord?",2053,2083,2087,2096,8443":""):x.StartsWith(udp)?udp+"443"+(options.Discord && options.Voice?",19294-19344,50000-50100":""):x).ToList();
             var profile=new List<string>();int kept=0;
+            Action<IEnumerable<string>> add=items=>{if(result.Count>first)result.Add("--new");result.AddRange(items);};
             Action flush=()=>{
                 if(profile.Count==0)return;
+                if(modern && profile.Any(x=>x.StartsWith("--template="))){add(profile);profile.Clear();return;}
                 bool voice=profile.Any(x=>x.StartsWith("--filter-l7=discord"));
                 bool ipset=profile.Any(x=>x.StartsWith("--ipset="));
-                bool google=profile.Any(x=>x.StartsWith("--hostlist=") && x.IndexOf("list-google.txt",StringComparison.OrdinalIgnoreCase)>=0);
+                bool video=modern && profile.Contains("--hostlist-domains=googlevideo.com");
+                bool google=video || profile.Any(x=>x.StartsWith("--hostlist=") && x.IndexOf("list-google.txt",StringComparison.OrdinalIgnoreCase)>=0);
                 bool general=profile.Any(x=>x.StartsWith("--hostlist=") && x.IndexOf("list-general",StringComparison.OrdinalIgnoreCase)>=0);
                 bool media=profile.Contains("--hostlist-domains=discord.media");
                 if(ipset || voice && (!options.Discord || !options.Voice) || google && !options.YouTube || media && !options.Discord){profile.Clear();return;}
@@ -51,8 +55,8 @@ namespace ZapretDesktop {
                     var parts=clean[i].Substring("--dpi-desync-fooling=".Length).Split(',').Where(x=>x!="ts").ToArray();
                     if(parts.Length==0)clean.RemoveAt(i);else clean[i]="--dpi-desync-fooling="+String.Join(",",parts);
                 }
-                if(!voice)clean.Add("--hostlist-domains="+(media?"discord.media":google?YouTubeDomains:Domains(options)));
-                if(kept++>0)result.Add("--new");result.AddRange(clean);profile.Clear();
+                if(!voice)clean.Add("--hostlist-domains="+(media?"discord.media":video?"googlevideo.com":google?YouTubeDomains:Domains(options)));
+                add(clean);kept++;profile.Clear();
             };
             foreach(string token in tokens.Skip(first)){if(token=="--new")flush();else profile.Add(token);}flush();
             if(kept==0)throw new InvalidDataException("В стратегии нет профиля для выбранных сервисов.");

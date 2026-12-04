@@ -62,8 +62,11 @@ namespace ZapretDesktop {
             if (File.Exists(file)) File.Replace(temp, file, file + ".bak"); else File.Move(temp, file);
         }
         public string[] Strategies() {
-            if (!Directory.Exists(Current)) return new string[0];
-            return Directory.GetFiles(Current, "general*.bat").Select(Path.GetFileName)
+            return Strategies(Current);
+        }
+        internal static string[] Strategies(string engine) {
+            if (!Directory.Exists(engine)) return new string[0];
+            return Directory.GetFiles(engine, "general*.bat").Select(Path.GetFileName)
                 .OrderBy(x => x == "general.bat" ? "" : Regex.Replace(x, @"\d+", m => m.Value.PadLeft(5, '0'))).ToArray();
         }
         public static void EnsureUserLists(string engine) {
@@ -73,6 +76,27 @@ namespace ZapretDesktop {
                 var path = Path.Combine(lists, name);
                 if (!File.Exists(path)) File.WriteAllText(path, name.StartsWith("ipset") ? "203.0.113.113/32\r\n" : "domain.example.abc\r\n");
             }
+        }
+    }
+
+    internal static class EngineBinary {
+        internal const string Legacy = "winws.exe", Modern = "winws2.exe";
+        internal static bool IsExecutable(string name) {
+            return String.Equals(name, Legacy, StringComparison.OrdinalIgnoreCase) || String.Equals(name, Modern, StringComparison.OrdinalIgnoreCase);
+        }
+        internal static bool ExistsIn(string engine) {
+            return File.Exists(Path.Combine(engine,"bin",Legacy)) || File.Exists(Path.Combine(engine,"bin",Modern));
+        }
+        internal static string PathFor(string engine) {
+            var binaries = new[] { Legacy, Modern }.Select(name => Path.Combine(engine, "bin", name)).Where(File.Exists).ToArray();
+            if (binaries.Length != 1) throw new InvalidDataException(binaries.Length == 0 ? "В архиве отсутствует исполняемый файл ядра." : "В одной папке обнаружено несколько исполняемых файлов ядра.");
+            return binaries[0];
+        }
+        internal static Process[] Processes() { return Process.GetProcessesByName("winws").Concat(Process.GetProcessesByName("winws2")).ToArray(); }
+        internal static bool HasOtherProcess(int ownedPid) {
+            var processes = Processes();
+            try { return processes.Any(p => p.Id != ownedPid); }
+            finally { foreach (var process in processes) process.Dispose(); }
         }
     }
 
@@ -103,17 +127,23 @@ namespace ZapretDesktop {
             if (Path.GetFileName(strategy) != strategy || !strategy.StartsWith("general", StringComparison.OrdinalIgnoreCase) || !strategy.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Недопустимое имя стратегии.");
             var text = File.ReadAllText(Path.Combine(engine, strategy), Encoding.UTF8);
-            var match = Regex.Match(text, @"(?im)^start\s+[^\r\n]*?winws\.exe""?\s+([^\r\n]*(?:\r?\n[\s\S]*)?)$");
-            if (!match.Success) throw new InvalidDataException("Не найдена команда winws.exe в стратегии.");
+            string executable = Path.GetFileName(EngineBinary.PathFor(engine));
+            bool modern = executable == EngineBinary.Modern;
+            var match = Regex.Match(text, @"(?im)^start[ \t]+[^\r\n]*?" + Regex.Escape(executable) + @"""?[ \t]+([^\r\n]*(?:\r?\n[\s\S]*)?)$");
+            if (!match.Success) throw new InvalidDataException("В стратегии отсутствует команда для " + executable + ".");
             // Capture only the continued winws command, never execute the batch file.
             var lines = match.Groups[1].Value.Replace("\r", "").Split('\n'); var command = new StringBuilder();
             foreach (var raw in lines) {
-                var line = raw.Trim(); bool continued = line.EndsWith("^");
+                var line = raw.Trim();
+                if (modern && line.Length == 0) continue;
+                bool continued = line.EndsWith("^");
                 command.Append(continued ? line.Substring(0, line.Length - 1) : line).Append(' ');
                 if (!continued) break;
             }
             string tcp, udp; GamePorts(engine, out tcp, out udp);
-            var expanded = command.ToString().Replace("%BIN%", Path.Combine(engine, "bin") + Path.DirectorySeparatorChar)
+            var expanded = command.ToString();
+            if (modern) expanded = ExpandYoutubeWs(engine, expanded).Replace("%LUA%", Path.Combine(engine, "lua") + Path.DirectorySeparatorChar);
+            expanded = expanded.Replace("%BIN%", Path.Combine(engine, "bin") + Path.DirectorySeparatorChar)
                 .Replace("%LISTS%", Path.Combine(engine, "lists") + Path.DirectorySeparatorChar)
                 .Replace("%GameFilterTCP%", tcp).Replace("%GameFilterUDP%", udp).Replace("%GameFilter%", tcp == "12" ? udp : tcp)
                 .Replace("^!", "!");
@@ -121,12 +151,35 @@ namespace ZapretDesktop {
             var tokens = Split(expanded);
             if (tokens.Count == 0 || tokens.Any(x => !x.StartsWith("--", StringComparison.Ordinal)))
                 throw new InvalidDataException("Неподдерживаемый формат параметров стратегии.");
-            if (!DiscordFilter.Enabled(engine)) DiscordFilter.Apply(tokens);
-            ServiceScope.Apply(tokens,ServiceScope.Read(engine));
+            if (modern) tokens.Insert(0, "--chdir");
+            if (!DiscordFilter.Enabled(engine)) DiscordFilter.Apply(tokens, modern);
+            ServiceScope.Apply(tokens,ServiceScope.Read(engine),modern);
             // The base strategy always leaves MTProto/WSS untouched. Telegram
             // can then start/stop without restarting or rewriting this process.
-            if(telegramPassthrough)TelegramFilter.Apply(tokens);
+            if(telegramPassthrough)TelegramFilter.Apply(tokens,modern);
             return String.Join(" ", tokens.Select(Quote));
+        }
+        internal const string YoutubeWsSettings = "utils/youtube_ws.enabled";
+        private static string ExpandYoutubeWs(string engine, string command) {
+            var settings = Path.Combine(engine, YoutubeWsSettings);
+            Trust.NoLinks(settings);
+            string mode = File.Exists(settings) ? File.ReadLines(settings).LastOrDefault(line => line.StartsWith("mode=", StringComparison.OrdinalIgnoreCase)) : "mode=ws-disorder";
+            string actions, extra = "";
+            switch ((mode ?? "").ToLowerInvariant()) {
+                case "mode=ws-fake":
+                    extra = " --blob=gz:0x00000000";
+                    actions = "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero";
+                    break;
+                case "mode=ws-disorder": actions = "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"; break;
+                case "mode=ws-disorder2": actions = "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero"; break;
+                default: return command.Replace("%YoutubeWSOptions%", "").Replace("%YoutubeWSProfile%", "");
+            }
+            const string options = "--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@\"%LUA%wssize-compensate.lua\" --lua-init=@\"%LUA%wssize-retry.lua\"";
+            const string profile = "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello";
+            return command.Replace("%YoutubeWSOptions%", options + extra).Replace("%YoutubeWSProfile%", profile + " " + actions + " --new");
+        }
+        internal static int ProfileStart(List<string> tokens, bool modern) {
+            return tokens.FindIndex(x => x.StartsWith(modern ? "--template=" : "--filter-", StringComparison.Ordinal));
         }
         public static void GamePorts(string engine, out string tcp, out string udp) {
             tcp = udp = "12";
@@ -156,9 +209,12 @@ namespace ZapretDesktop {
             }
             return true;
         }
-        public static bool NeedsTcpTimestamps(string arguments) { return Regex.IsMatch(arguments, @"--dpi-desync-fooling=[^\s]*\bts\b"); }
+        public static bool NeedsTcpTimestamps(string arguments) { return Regex.IsMatch(arguments, @"--dpi-desync-fooling=[^\s]*\bts\b|--lua-desync=[^\s]*:tcp_ts="); }
         public static void ValidateEngine(string engine) {
-            foreach (var name in new[] { "bin/winws.exe", "bin/WinDivert.dll", "bin/WinDivert64.sys", "service.bat", "lists/list-general.txt", "lists/list-google.txt", "lists/list-exclude.txt", "lists/ipset-all.txt", "lists/ipset-exclude.txt" })
+            string executable = EngineBinary.PathFor(engine);
+            if (Path.GetFileName(executable) == EngineBinary.Modern && !File.Exists(Path.Combine(engine,"bin","cygwin1.dll")))
+                throw new InvalidDataException("В архиве отсутствует bin/cygwin1.dll.");
+            foreach (var name in new[] { "bin/WinDivert.dll", "bin/WinDivert64.sys", "service.bat", "lists/list-general.txt", "lists/list-google.txt", "lists/list-exclude.txt", "lists/ipset-all.txt", "lists/ipset-exclude.txt" })
                 if (!File.Exists(Path.Combine(engine, name))) throw new InvalidDataException("В архиве отсутствует " + name);
             Store.EnsureUserLists(engine);
             var profiles = Directory.GetFiles(engine, "general*.bat");
@@ -168,7 +224,7 @@ namespace ZapretDesktop {
                 foreach (var arg in args) {
                     var eq = arg.IndexOf('=');
                     if (eq < 0) continue;
-                    var value = arg.Substring(eq + 1);
+                    var value = arg.StartsWith("--lua-init=@",StringComparison.Ordinal) ? arg.Substring(eq + 2) : arg.Substring(eq + 1);
                     if (Path.IsPathRooted(value) && !File.Exists(value)) throw new InvalidDataException("Стратегия ссылается на отсутствующий файл: " + value);
                 }
             }
@@ -196,9 +252,9 @@ namespace ZapretDesktop {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, "telegram-tcp-split-v1\r\n", new UTF8Encoding(false));
         }
-        internal static void Apply(List<string> tokens) {
-            int capture = tokens.FindIndex(x => x.StartsWith("--wf-tcp=", StringComparison.Ordinal));
-            int first = tokens.FindIndex(x => x.StartsWith("--filter-", StringComparison.Ordinal));
+        internal static void Apply(List<string> tokens, bool modern) {
+            int capture = tokens.FindIndex(x => x.StartsWith(modern ? "--wf-tcp-out=" : "--wf-tcp=", StringComparison.Ordinal));
+            int first = Strategy.ProfileStart(tokens, modern);
             if (capture < 0 || first < 0 || capture >= first || tokens.Any(x => x.StartsWith("--wf-raw", StringComparison.Ordinal)))
                 throw new InvalidDataException("Стратегия не поддерживает тестовый режим Telegram. Выберите другую стратегию.");
             tokens[capture] += ",80,443,5222";
@@ -219,10 +275,10 @@ namespace ZapretDesktop {
         public const string Domains="discord.com,discord.gg,discordapp.com,discordapp.net,discord.media,discordcdn.com,discord.gift,discordstatus.com";
         public static bool Enabled(string engine){return !File.Exists(Path.Combine(engine,RelativePath));}
         public static void Set(string engine,bool enabled){string path=Path.Combine(engine,RelativePath);Trust.NoLinks(path);if(enabled){if(File.Exists(path))File.Delete(path);}else{Directory.CreateDirectory(Path.GetDirectoryName(path));File.WriteAllText(path,"disabled\r\n");}}
-        internal static void Apply(List<string> tokens){
-            int start=tokens.FindIndex(x=>x.StartsWith("--filter-",StringComparison.Ordinal));if(start<0)throw new InvalidDataException("В стратегии нет профилей.");
+        internal static void Apply(List<string> tokens,bool modern){
+            int start=Strategy.ProfileStart(tokens,modern);if(start<0)throw new InvalidDataException("В стратегии нет профилей.");
             var result=tokens.Take(start).ToList();var profile=new List<string>();
-            Action flush=()=>{if(profile.Count==0)return;if(!profile.Any(x=>x.StartsWith("--filter-l7=discord") || x=="--hostlist-domains=discord.media")){if(result.Count>start)result.Add("--new");result.AddRange(profile);result.Add("--hostlist-exclude-domains="+Domains);}profile.Clear();};
+            Action flush=()=>{if(profile.Count==0)return;if(!profile.Any(x=>x.StartsWith("--filter-l7=discord") || x=="--hostlist-domains=discord.media")){if(result.Count>start)result.Add("--new");result.AddRange(profile);if(!profile.Any(x=>x.StartsWith("--template=")))result.Add("--hostlist-exclude-domains="+Domains);}profile.Clear();};
             foreach(string token in tokens.Skip(start)){if(token=="--new")flush();else profile.Add(token);}flush();
             tokens.Clear();tokens.AddRange(result);
         }
@@ -238,7 +294,7 @@ namespace ZapretDesktop {
         bool timestampsEnabled;
         public event Action<string> Log;
         public bool Running { get { return process != null && !process.HasExited; } }
-        public bool Conflict { get { return Process.GetProcessesByName("winws").Any(p => { using(p) { return process == null || p.Id != process.Id; } }); } }
+        public bool Conflict { get { return EngineBinary.HasOtherProcess(process == null ? 0 : process.Id); } }
         private void Write(string line) { if (Log != null && line != null) Log(line); }
         public void Start(string engine, string strategy) {
             if (Running) return;
@@ -261,7 +317,7 @@ namespace ZapretDesktop {
                     timestampsEnabled=true; Write("TCP timestamps включены для выбранной стратегии, как в исходном service.bat.");
                 }
             }
-            var start = new ProcessStartInfo(Path.Combine(engine, "bin", "winws.exe"), arguments) {
+            var start = new ProcessStartInfo(EngineBinary.PathFor(engine), arguments) {
                 WorkingDirectory = Path.Combine(engine, "bin"), UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true
             };

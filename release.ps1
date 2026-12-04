@@ -9,7 +9,8 @@ $root=$PSScriptRoot
 . "$root\tools\release-flow.ps1"
 . "$root\tools\signing.ps1"
 $repository='xxXdemidXxx/discord_obhod_app'
-$api="https://api.github.com/repos/$repository"
+$canonicalRepository='xxXdemidXxx/bypass_app'
+$api="https://api.github.com/repos/$canonicalRepository"
 $headers=$null;$credential=$null;$passwordLine=$null;$token=$null;$locked=$false
 $sha=[Security.Cryptography.SHA256]::Create()
 try{$lockId=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant())))).Replace('-','')}finally{$sha.Dispose()}
@@ -89,7 +90,7 @@ try {
         $asset=@($release.assets | Where-Object name -eq $name)
         if($asset.Count -ne 1){throw "Public asset is missing or duplicated: $name"}
         $url=$asset[0].browser_download_url
-        if($url -ne "https://github.com/$repository/releases/download/$tag/$name"){throw 'Unexpected public download source'}
+        if($url -notin @("https://github.com/$repository/releases/download/$tag/$name","https://github.com/$canonicalRepository/releases/download/$tag/$name")){throw 'Unexpected public download source'}
         Invoke-WebRequest -Uri $url -OutFile (Join-Path $check $name)
         if((Get-FileHash -LiteralPath (Join-Path $check $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root "releases\$name")).Hash){throw "Downloaded file differs from the signed local release: $name"}
     }

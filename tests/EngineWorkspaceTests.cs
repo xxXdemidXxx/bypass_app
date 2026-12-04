@@ -133,11 +133,13 @@ namespace ZapretDesktop {
                     var runner=(EngineRunner)typeof(MainForm).GetField("runner",flags).GetValue(form);
                     runner.ConflictCheck=()=>false;
                     runner.TestSync=(engine,strategy)=>{};
+                    typeof(MainForm).GetMethod("RefreshState",flags).Invoke(form,null);
                     form.Show();Application.DoEvents();
                     ((System.Windows.Forms.Timer)typeof(MainForm).GetField("timer",flags).GetValue(form)).Stop();
                     var tabs=FindTabs(form);
                     tabs.SelectedIndex=tabs.TabPages.FindIndex(page=>page.Text=="Дополнительно");
                     AllControls(form).OfType<Button>().Single(button=>button.Name=="AdvancedGames").PerformClick();
+                    Application.DoEvents();
                     var modes=(DarkSelect)typeof(MainForm).GetField("games",flags).GetValue(form);
                     var status=(Label)typeof(MainForm).GetField("gameSaved",flags).GetValue(form);
                     string scopedArguments=Strategy.Arguments(store.Current,store.Settings.Strategy);
@@ -235,6 +237,7 @@ namespace ZapretDesktop {
             using(var session=new AppUpdateSession(new ShellUpdates(http)))using(var card=new AppUpdateCard()){
                 await session.LoadVersions();card.Render(session);Assert(session.Versions.SequenceEqual(new[]{"0.6.3"}) && card.InstallVersion.Visible,"Only a published package with both verified proofs exposes installation");
                 http.Reply=url=>url.Contains("releases?")?Response(200,"["+RawFeed("0.5.0")+"]"):url.EndsWith("build-proof.json")?Response(200,OwnerManifest("0.5.0")):Response(200,Feed("0.5.0"));await session.LoadVersions();card.Render(session);Assert(card.Versions.Items.Count==1 && card.Versions.Items[0].ToString()=="0.5.0","Refreshing an equally-sized version list still replaces removed releases");
+                http.Reply=url=>url.Contains("releases?")?Response(200,"["+RawFeed("0.5.0").Replace("xxXdemidXxx/discord_obhod_app","xxXdemidXxx/bypass_app")+"]"):url.EndsWith("build-proof.json")?Response(200,OwnerManifest("0.5.0")):Response(200,Feed("0.5.0"));await session.LoadVersions();Assert(session.Versions.SequenceEqual(new[]{"0.5.0"}),"Canonical GitHub URLs match the signed legacy repository URLs for the exact release asset");
                 http.Reply=url=>url.Contains("releases?")?Response(200,"["+RawFeed("0.5.0")+"]"):url.EndsWith("build-proof.json")?Response(404,""):Response(200,Feed("0.5.0"));await session.LoadVersions();card.Render(session);Assert(session.Versions.Length==0 && card.Versions.Items.Count==0 && !card.InstallVersion.Visible,"Missing author build proof removes the version and all installation actions");
                 http.Reply=url=>url.Contains("releases?")?Response(200,"["+RawFeed("0.6.3").Replace("\"size\":1","\"size\":2")+"]"):url.EndsWith("build-proof.json")?Response(200,OwnerManifest("0.6.3")):Response(200,Feed("0.6.3"));await session.LoadVersions();Assert(session.Versions.Length==0,"A removed or changed published package cannot be offered even with valid signed metadata");
             }
@@ -242,6 +245,8 @@ namespace ZapretDesktop {
                 string engine=Path.Combine(compatibility,"core"),stage=Path.Combine(compatibility,"stage");Directory.CreateDirectory(stage);Directory.CreateDirectory(engine);File.WriteAllText(Path.Combine(engine,"version.txt"),"1.10.4");File.WriteAllText(Path.Combine(engine,"winws.exe"),"Тестовые неизменяемые байты ядра");ServiceScope.Write(engine,new ScopeOptions{Discord=false});string scope=Path.Combine(engine,ServiceScope.RelativePath),scopeHash=Trust.Hash(scope),coreHash=Trust.Hash(Path.Combine(engine,"winws.exe"));
                 string modern=Path.Combine(stage,"modern.exe"),legacy=Path.Combine(stage,"old-metadata.exe");File.Copy(Application.ExecutablePath,modern);File.Copy(typeof(object).Assembly.Location,legacy);
                 Assert(ShellUpdates.PrepareRuntimeCompatibility(modern,engine)==null && Trust.Hash(scope)==scopeHash,"A current shell preserves its scope settings in place");string backup=ShellUpdates.PrepareRuntimeCompatibility(legacy,engine);Assert(backup!=null && !File.Exists(scope) && Trust.Hash(backup)==scopeHash,"Legacy shell compatibility preserves unsupported shell scope as a backup");Assert(File.ReadAllText(Path.Combine(engine,"version.txt"))=="1.10.4" && Trust.Hash(Path.Combine(engine,"winws.exe"))==coreHash,"Shell downgrade compatibility never changes the installed core version or binary");ShellUpdates.RestoreRuntimeCompatibility(backup,engine);Assert(Trust.Hash(scope)==scopeHash,"A failed shell handoff restores the original scope exactly");
+                Directory.CreateDirectory(Path.Combine(engine,"bin"));File.WriteAllText(Path.Combine(engine,"bin","winws2.exe"),"fixture");
+                Assert(!ShellUpdates.SupportsEngine("0.6.61",engine) && ShellUpdates.SupportsEngine("0.7.0",engine),"Older shells cannot replace 0.7.0 while zapret 2 is active");
             }finally{RemoveFixture(compatibility);}
             http=new MockHttp{Reply=url=>Response(200,Feed("0.6.3"))};using(var updates=new ShellUpdates(http)){bool rejected=false;try{await updates.Exact("0.5.0");}catch(InvalidDataException){rejected=true;}Assert(rejected,"A signed manifest for another version is not accepted for the selected release");}
             http=new MockHttp{Reply=url=>{if(url.Contains("releases?"))return Response(200,"["+String.Join(",",(url.EndsWith("page=1")?Enumerable.Range(0,30).Select(i=>"0.5."+i):new[]{"0.4.3"}).Select(RawFeed))+"]");string version=System.Text.RegularExpressions.Regex.Match(url,@"/v(\d+\.\d+\.\d+)/").Groups[1].Value;return Response(200,url.EndsWith("build-proof.json")?OwnerManifest(version):Feed(version));}};

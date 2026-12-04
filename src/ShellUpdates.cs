@@ -18,6 +18,7 @@ using System.Windows.Forms;
 namespace ZapretDesktop {
     public sealed class ShellUpdates : IDisposable {
         public const string Repository = "xxXdemidXxx/discord_obhod_app";
+        const string CanonicalRepository = "xxXdemidXxx/bypass_app";
         public static string Current {get{return Assembly.GetExecutingAssembly().GetName().Version.ToString(3);}}
         readonly HttpClient client;
         public ShellUpdates() : this(null) { }
@@ -75,7 +76,10 @@ namespace ZapretDesktop {
             }
         }
         static bool PublishedAssetMatches(Dictionary<string,object> asset,Release release){
-            object url,size,digest;if(!asset.TryGetValue("browser_download_url",out url) || !asset.TryGetValue("size",out size) || Convert.ToString(url)!=release.Url)return false;
+            object url,size,digest;if(!asset.TryGetValue("browser_download_url",out url) || !asset.TryGetValue("size",out size))return false;
+            string publishedUrl=Convert.ToString(url);
+            string canonicalUrl=release.Url.Replace("https://github.com/"+Repository+"/releases/download/","https://github.com/"+CanonicalRepository+"/releases/download/");
+            if(publishedUrl!=release.Url && publishedUrl!=canonicalUrl)return false;
             try{return Convert.ToInt64(size)==release.Size && (!asset.TryGetValue("digest",out digest) || String.IsNullOrEmpty(Convert.ToString(digest)) || String.Equals(Convert.ToString(digest),release.Digest,StringComparison.OrdinalIgnoreCase));}catch(FormatException){return false;}catch(OverflowException){return false;}
         }
         public async Task<Release> Exact(string version) {
@@ -88,6 +92,9 @@ namespace ZapretDesktop {
             var name=AssemblyName.GetAssemblyName(path);
             if(name.Name!="Obhod" && !name.Name.StartsWith("Obhod-",StringComparison.Ordinal))throw new InvalidDataException("Архив содержит другое приложение.");
             if(name.Version.ToString(3)!=version)throw new InvalidDataException("Версия EXE отличается от версии релиза.");
+        }
+        internal static bool SupportsEngine(string version,string engine) {
+            return new Version(version)>=new Version(0,7,0) || !File.Exists(Path.Combine(engine,"bin",EngineBinary.Modern));
         }
         internal static string PrepareRuntimeCompatibility(string prepared,string engine){
             // Only shell-owned mutable settings are quarantined for old shells.

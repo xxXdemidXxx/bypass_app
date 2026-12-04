@@ -26,7 +26,7 @@ namespace ZapretDesktop {
             return !String.IsNullOrEmpty(a) && !String.IsNullOrEmpty(b) && String.Equals(Path.GetFullPath(a).TrimEnd('\\'),Path.GetFullPath(b).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase);
         }
         internal static string Command(string snapshot,string strategy) {
-            return "\""+Path.Combine(snapshot,"bin","winws.exe")+"\" "+Strategy.Arguments(snapshot,strategy);
+            return "\""+EngineBinary.PathFor(snapshot)+"\" "+Strategy.Arguments(snapshot,strategy);
         }
         internal static void ValidateRecord(StartupState state,string root,string image) {
             if(state==null || String.IsNullOrEmpty(state.Snapshot) || !SameInstallation(Path.GetDirectoryName(state.Snapshot),root) ||
@@ -34,7 +34,7 @@ namespace ZapretDesktop {
                 throw new InvalidDataException("Служба ByPass принадлежит другой установке или её параметры изменены.");
             Trust.NoLinks(state.Snapshot);Trust.VerifyEngine(state.Snapshot);
             string current=Command(state.Snapshot,state.Strategy);
-            string legacy="\""+Path.Combine(state.Snapshot,"bin","winws.exe")+"\" "+Strategy.Arguments(state.Snapshot,state.Strategy,false);
+            string legacy="\""+EngineBinary.PathFor(state.Snapshot)+"\" "+Strategy.Arguments(state.Snapshot,state.Strategy,false);
             // An upgrade must accept the exact, trusted command of older shells.
             // Configure then rewrites it with the current Telegram passthrough.
             if(current!=image && legacy!=image)throw new InvalidDataException("Параметры службы ByPass изменены.");
@@ -69,8 +69,7 @@ namespace ZapretDesktop {
             return state;
         }
         internal static bool Conflict(uint ownedPid) {
-            var processes=Process.GetProcessesByName("winws");
-            try{return processes.Any(p=>(uint)p.Id!=ownedPid);}finally{foreach(var process in processes)process.Dispose();}
+            return EngineBinary.HasOtherProcess((int)ownedPid);
         }
         internal static void Configure(string installation,string version,string strategy,System.Collections.Generic.Dictionary<string,byte[]> inputs,bool start,Action<string> log) {
             var old=Require(installation);if(String.IsNullOrEmpty(strategy) || Path.GetFileName(strategy)!=strategy || !inputs.ContainsKey(strategy))throw new InvalidDataException("Не найдена выбранная стратегия.");
@@ -79,11 +78,19 @@ namespace ZapretDesktop {
             HostWire.ProtectDirectory(HostWire.ProtectedRoot);
             string snapshot=old.Installed && old.Engine==version?old.Snapshot:Path.Combine(HostWire.ProtectedRoot,"startup-"+Guid.NewGuid().ToString("N"));
             HostWire.ProtectDirectory(snapshot);
+            bool reuse=old.Installed && old.Snapshot==snapshot;
+            string image=null;
+            if(!reuse) {
+                EngineHost.WriteSnapshot(snapshot,inputs,false);
+                image=Command(snapshot,strategy);EnableTimestamps(image);
+            }
             bool configured=false;
             try {
                 if(old.Installed)Stop(installation);
-                EngineHost.WriteSnapshot(snapshot,inputs,old.Installed && old.Snapshot==snapshot);
-                string image=Command(snapshot,strategy);EnableTimestamps(image);
+                if(reuse) {
+                    EngineHost.WriteSnapshot(snapshot,inputs,true);
+                    image=Command(snapshot,strategy);EnableTimestamps(image);
+                }
                 var state=new StartupState{Installation=Path.GetFullPath(installation),Snapshot=snapshot,Engine=version,Strategy=strategy,Image=image};
                 SetImage(image,old.Installed);configured=true;
                 WriteRecord(state);

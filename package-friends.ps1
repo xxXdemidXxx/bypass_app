@@ -1,15 +1,13 @@
 param([switch]$OwnerSignature)
 $ErrorActionPreference = 'Stop'
-& (Join-Path $PSScriptRoot 'fetch-engine.ps1') -Version 1.10.4
+$coreVersion = '2.0.0'
+$coreHash = 'd684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70'
+& (Join-Path $PSScriptRoot 'fetch-engine.ps1') -Version $coreVersion
 & (Join-Path $PSScriptRoot 'fetch-alternatives.ps1')
 $version = ([version]([regex]::Match((Get-Content -LiteralPath "$PSScriptRoot\src\Version.cs" -Raw), 'Value = "([0-9.]+)"').Groups[1].Value)).ToString(3)
 & (Join-Path $PSScriptRoot 'build.ps1')
-$archive = Join-Path $PSScriptRoot 'downloads\zapret-discord-youtube-1.10.4.zip'
-if (-not (Test-Path -LiteralPath $archive)) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $archive) | Out-Null
-    Invoke-WebRequest -Uri 'https://github.com/Flowseal/zapret-discord-youtube/releases/download/1.10.4/zapret-discord-youtube-1.10.4.zip' -OutFile $archive
-}
-if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34') {throw 'Official archive SHA-256 mismatch'}
+$archive = Join-Path $PSScriptRoot "downloads\zapret-discord-youtube-$coreVersion.zip"
+if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $coreHash) {throw 'Official archive SHA-256 mismatch'}
 $releaseDir = Join-Path $PSScriptRoot 'releases'
 $stage = Join-Path $releaseDir ('stage-' + [Guid]::NewGuid().ToString('N'))
 $appDir = Join-Path $stage 'Obhod'
@@ -34,11 +32,11 @@ New-Item -ItemType Directory -Path $alternative -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'downloads/alternatives/byedpi-0.17.3/ciadpi.exe') -Destination $alternative
 $unpacked = Join-Path $stage 'official'
 Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
-$engine = Join-Path $appDir 'data\engines\1.10.4'
+$engine = Join-Path $appDir "data\engines\$coreVersion"
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $engine) | Out-Null
-Copy-Item -LiteralPath (Join-Path $unpacked 'zapret-discord-youtube-1.10.4') -Destination $engine -Recurse
+Copy-Item -LiteralPath (Join-Path $unpacked "zapret-discord-youtube-$coreVersion") -Destination $engine -Recurse
 Copy-Item -LiteralPath $archive -Destination (Join-Path $engine '.upstream-archive.zip')
-@{version='1.10.4';archive_sha256='291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34';archive_size=(Get-Item -LiteralPath $archive).Length} | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $engine '.upstream-release.json') -Encoding UTF8
+@{version=$coreVersion;archive_sha256=$coreHash;archive_size=(Get-Item -LiteralPath $archive).Length} | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $engine '.upstream-release.json') -Encoding UTF8
 $gameFilter = Join-Path $engine 'utils\game_filter.enabled'
 if (Test-Path -LiteralPath $gameFilter) {Remove-Item -LiteralPath $gameFilter}
 foreach ($file in @('list-general-user.txt','list-exclude-user.txt','ipset-exclude-user.txt')) {
@@ -47,7 +45,7 @@ foreach ($file in @('list-general-user.txt','list-exclude-user.txt','ipset-exclu
 }
 $ipsetHash = (Get-FileHash -LiteralPath (Join-Path $engine 'lists\ipset-all.txt') -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath (Join-Path $engine '.upstream-ipset.sha256') -Value $ipsetHash -Encoding ASCII
-@{Engine='1.10.4';PreviousEngine='';Strategy='general.bat';CheckUpdates=$true;AutoAppUpdates=$true} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appDir 'data\settings.json') -Encoding UTF8
+@{Engine=$coreVersion;PreviousEngine='';Strategy='general.bat';CheckUpdates=$true;AutoAppUpdates=$true} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appDir 'data\settings.json') -Encoding UTF8
 $zip = Join-Path $releaseDir "Obhod-$version-win-x64.zip"
 Compress-Archive -LiteralPath $appDir -DestinationPath $zip -Force
 $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

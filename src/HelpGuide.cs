@@ -40,7 +40,7 @@ namespace ZapretDesktop {
     }
     public sealed partial class MainForm {
         HelpGuide helpGuide;
-        void BuildHelp(Panel page){page.AutoScroll=true;helpGuide=new HelpGuide(target=>Guard(()=>Open(target))){Dock=DockStyle.Top};page.Controls.Add(helpGuide);}
+        void BuildHelp(Panel page){helpGuide=new HelpGuide(target=>Guard(()=>Open(target))){Dock=DockStyle.Top};page.Controls.Add(helpGuide);}
         void ShowHelp(string topic){tabs.SelectedIndex=5;helpGuide.ShowTopic(topic);helpGuide.Focus();}
     }
 }

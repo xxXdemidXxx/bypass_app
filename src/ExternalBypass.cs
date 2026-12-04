@@ -11,7 +11,7 @@ namespace ZapretDesktop {
             int endExe=command.IndexOf(".exe",StringComparison.OrdinalIgnoreCase);return endExe<0?"":command.Substring(0,endExe+4);
         }
         internal static bool IsZapretCommand(string command){
-            string image=ZapretImage(command);return Path.IsPathRooted(image) && String.Equals(Path.GetFileName(image),"winws.exe",StringComparison.OrdinalIgnoreCase);
+            string image=ZapretImage(command);return Path.IsPathRooted(image) && EngineBinary.IsExecutable(Path.GetFileName(image));
         }
         internal static bool CanRemove(string name,string command){
             if(String.Equals(name,StartupService.Name,StringComparison.OrdinalIgnoreCase) || !IsZapretCommand(command))return false;
@@ -50,12 +50,12 @@ namespace ZapretDesktop {
         // Explicit GUI command only. Never deletes a service, startup registration,
         // driver, file or a process selected by a caller-supplied path/PID.
         internal static void Stop(Action<string> log,bool legacyOnly=false){
-            var processes=Process.GetProcessesByName("winws");
+            var processes=EngineBinary.Processes();
             try{
                 foreach(var process in processes){
                     string image;long started;
                     try{image=HostWire.Image(process.Id);started=process.StartTime.ToUniversalTime().Ticks;}catch{if(process.HasExited)continue;throw;}
-                    if(!Path.GetFileName(image).Equals("winws.exe",StringComparison.OrdinalIgnoreCase))continue;
+                    if(!EngineBinary.IsExecutable(Path.GetFileName(image)))continue;
                     if(legacyOnly && !CanRemove("",image))continue;
                     foreach(var service in ServiceController.GetServices())using(service){
                         Status status;int needed;
@@ -67,7 +67,7 @@ namespace ZapretDesktop {
                     if(process.StartTime.ToUniversalTime().Ticks!=started || !String.Equals(HostWire.Image(process.Id),image,StringComparison.OrdinalIgnoreCase))throw new IOException("Процесс другого обхода изменился. Повторите остановку.");
                     process.Kill();if(!process.WaitForExit(5000))throw new IOException("Другой winws ещё не завершился.");if(log!=null)log("Другой обход: остановлен winws, PID "+process.Id+".");
                 }
-                var remaining=Process.GetProcessesByName("winws");try{if(remaining.Any(p=>!legacyOnly || CanRemove("",HostWire.Image(p.Id))))throw new IOException("Обход запустился повторно. Отключите его автозапуск в исходной программе.");}finally{foreach(var item in remaining)item.Dispose();}
+                var remaining=EngineBinary.Processes();try{if(remaining.Any(p=>!legacyOnly || CanRemove("",HostWire.Image(p.Id))))throw new IOException("Обход запустился повторно. Отключите его автозапуск в исходной программе.");}finally{foreach(var item in remaining)item.Dispose();}
             }finally{foreach(var process in processes)process.Dispose();}
         }
     }

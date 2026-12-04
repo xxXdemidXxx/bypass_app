@@ -61,12 +61,12 @@ namespace ZapretDesktop {
             inspectFootprint.Click+=async(s,e)=>await InspectFootprint();return surface;
         }
         void BuildTelegramPage(){
-            var page=Page("Telegram");page.AutoScroll=true;
+            var page=ScrollingPage("Telegram");
             var layout=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,RowCount=2,Margin=Padding.Empty};layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             var surface=new SurfacePanel{Name="TelegramConnectionCard",Dock=DockStyle.Top,Height=Px(264),Margin=new Padding(0,0,0,Px(16))};
             var title=Theme.Label("Telegram",18,true);var hint=Theme.Label("Отдельный мост для сообщений и файлов. Звонки не поддерживаются.\nИспользует WinDivert: при включённом Telegram драйвер остаётся загруженным.\nДля сравнения работы игр нажмите «Остановить всё и проверить» на главной вкладке.",9);hint.ForeColor=Theme.Muted;
             surface.Controls.AddRange(new Control[]{title,telegram,telegramStatus,hint});surface.Resize+=(s,e)=>{int p=surface.Padding.Left,w=surface.Width-p*2;title.SetBounds(p,p,w,Px(34));telegram.SetBounds(p,p+Px(48),w,Px(34));telegramStatus.SetBounds(p,p+Px(90),w,Px(44));hint.SetBounds(p,p+Px(148),w,Px(72));};
-            layout.Controls.Add(surface,0,0);layout.Controls.Add(telegramMedia,0,1);page.Controls.Add(layout);tabs.AddPages(new[]{page});
+            layout.Controls.Add(surface,0,0);layout.Controls.Add(telegramMedia,0,1);page.Content.Controls.Add(layout);tabs.AddPages(new[]{page});
         }
         void LoadBackendSettings() {
             if(store.Settings.Backend!="byedpi")store.Settings.Backend="zapret";

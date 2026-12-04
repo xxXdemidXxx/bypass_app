@@ -45,7 +45,7 @@ namespace ZapretDesktop {
             return true;
         }
         static bool Conflict() {
-            var processes=Process.GetProcessesByName("winws");bool result=processes.Length>0;foreach(var process in processes)process.Dispose();return result;
+            return EngineBinary.HasOtherProcess(0);
         }
         internal static void Repair(Action<string> log) {
             bool locked=false;

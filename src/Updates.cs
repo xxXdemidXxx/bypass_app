@@ -66,19 +66,23 @@ namespace ZapretDesktop {
             }
         }
         public static string FindEngine(string folder) {
-            var found = new[] { folder }.Concat(Directory.GetDirectories(folder)).Where(x => File.Exists(Path.Combine(x, "bin", "winws.exe"))).ToArray();
-            if (found.Length != 1) throw new InvalidDataException("Неоднозначная структура архива ядра.");
+            var found = new[] { folder }.Concat(Directory.GetDirectories(folder)).Where(EngineBinary.ExistsIn).ToArray();
+            if (found.Length == 0) throw new InvalidDataException("В архиве отсутствует исполняемый файл ядра.");
+            if (found.Length > 1) throw new InvalidDataException("Неоднозначная структура архива ядра.");
             return found[0];
         }
         public static void Preserve(string oldEngine, string newEngine) {
-            foreach (var file in Directory.GetFiles(Path.Combine(oldEngine, "lists"), "*-user.txt"))
-                File.Copy(file, Path.Combine(newEngine, "lists", Path.GetFileName(file)), true);
+            var oldLists = Path.Combine(oldEngine, "lists");
+            if (Directory.Exists(oldLists)) {
+                foreach (var file in Directory.GetFiles(oldLists, "*-user.txt"))
+                    File.Copy(file, Path.Combine(newEngine, "lists", Path.GetFileName(file)), true);
+            }
             // Preserve locally edited IP sets; use fresh upstream list if unchanged.
             var manifest = Path.Combine(oldEngine, ".upstream-ipset.sha256");
             var ipset = Path.Combine(oldEngine, "lists", "ipset-all.txt");
-            var isCustom = !File.Exists(manifest) || Hash(ipset) != File.ReadAllText(manifest).Trim();
+            var isCustom = File.Exists(ipset) && (!File.Exists(manifest) || Hash(ipset) != File.ReadAllText(manifest).Trim());
             if (isCustom) File.Copy(ipset, Path.Combine(newEngine, "lists", "ipset-all.txt"), true);
-            foreach (var relative in new[] { "lists/ipset-all.txt.backup", "utils/game_filter.enabled", ServiceScope.RelativePath, TelegramFilter.RelativePath, TelegramRelay.RelativePath, DiscordFilter.RelativePath, "bin/ACTIVE_GAME_UDP.bin", "bin/ACTIVE_DISCORD_UDP.bin" }) {
+            foreach (var relative in new[] { "lists/ipset-all.txt.backup", "utils/game_filter.enabled", ServiceScope.RelativePath, TelegramFilter.RelativePath, TelegramRelay.RelativePath, DiscordFilter.RelativePath, Strategy.YoutubeWsSettings, "bin/ACTIVE_GAME_UDP.bin", "bin/ACTIVE_DISCORD_UDP.bin" }) {
                 var source = Path.Combine(oldEngine, relative); var target = Path.Combine(newEngine, relative);
                 if (File.Exists(source)) { Directory.CreateDirectory(Path.GetDirectoryName(target)); File.Copy(source, target, true); }
                 else if ((relative == "utils/game_filter.enabled" || relative==ServiceScope.RelativePath || relative == TelegramFilter.RelativePath || relative == TelegramRelay.RelativePath || relative == DiscordFilter.RelativePath) && File.Exists(target)) File.Delete(target);
@@ -121,14 +125,20 @@ namespace ZapretDesktop {
             } catch {try{Directory.Delete(staging,true);}catch{}throw;}
         }
         public void Activate(PreparedCore prepared) {
-                Preserve(store.Current, prepared.Engine);Trust.VerifyEngine(prepared.Engine); Strategy.ValidateEngine(prepared.Engine);
-                var versionFolder = prepared.Version + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                var destination=store.EnginePath(versionFolder);
-                Directory.Move(prepared.Engine, destination);
-                var old = store.Settings.Engine; var previous = store.Settings.PreviousEngine;
-                store.Settings.PreviousEngine = old; store.Settings.Engine = versionFolder;
-                try { store.Save(); }
-                catch { store.Settings.Engine = old; store.Settings.PreviousEngine = previous;try{Directory.Delete(destination,true);}catch{}throw; }
+            var oldEngine = store.Current;
+            Preserve(oldEngine, prepared.Engine);Trust.VerifyEngine(prepared.Engine); Strategy.ValidateEngine(prepared.Engine);
+            string nextStrategy = AvailableStrategy(prepared.Engine);
+            var versionFolder = prepared.Version + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            var destination = store.EnginePath(versionFolder);
+            var old = store.Settings.Engine; var previous = store.Settings.PreviousEngine; var strategy = store.Settings.Strategy;
+            bool hadEngine = EngineBinary.ExistsIn(oldEngine) && File.Exists(Path.Combine(oldEngine, "service.bat"));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
+            Directory.Move(prepared.Engine, destination);
+            store.Settings.PreviousEngine = hadEngine ? old : previous;
+            store.Settings.Engine = versionFolder;
+            store.Settings.Strategy = nextStrategy;
+            try { store.Save(); }
+            catch { store.Settings.Engine = old; store.Settings.PreviousEngine = previous; store.Settings.Strategy = strategy; try{Directory.Delete(destination,true);}catch{}throw; }
         }
         public async Task Install(Release release, Action<string> progress) {
             using(var prepared=await Prepare(release,progress)) {
@@ -147,8 +157,17 @@ namespace ZapretDesktop {
             var destination = store.EnginePath(restored);
             CopyTree(store.EnginePath(previous), destination);
             Preserve(store.Current, destination);Trust.VerifyEngine(destination); Strategy.ValidateEngine(destination);
+            string nextStrategy = AvailableStrategy(destination);
+            var strategy = store.Settings.Strategy;
+            bool autoInstall = store.Settings.AutoInstallCore;
             store.Settings.Engine = restored; store.Settings.PreviousEngine = current;
-            try { store.Save(); } catch { store.Settings.Engine = current; store.Settings.PreviousEngine = previous; throw; }
+            store.Settings.Strategy = nextStrategy;
+            store.Settings.AutoInstallCore = false;
+            try { store.Save(); } catch { store.Settings.Engine = current; store.Settings.PreviousEngine = previous; store.Settings.Strategy = strategy; store.Settings.AutoInstallCore = autoInstall; throw; }
+        }
+        string AvailableStrategy(string engine) {
+            var profiles = Store.Strategies(engine);
+            return profiles.FirstOrDefault(x => String.Equals(x,store.Settings.Strategy,StringComparison.OrdinalIgnoreCase)) ?? profiles[0];
         }
         static void CopyTree(string source, string target) {
             Directory.CreateDirectory(target);

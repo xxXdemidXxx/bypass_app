@@ -1,7 +1,7 @@
 param([string]$ReleaseDirectory=(Join-Path $PSScriptRoot '..\releases'))
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'release-flow.ps1')
-$repository='xxXdemidXxx/discord_obhod_app'
+$repository='xxXdemidXxx/bypass_app'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $commit= & git -C $root rev-parse HEAD
 if($LASTEXITCODE -ne 0 -or (& git -C $root status --porcelain)){throw 'Publishing requires a clean committed source tree'}

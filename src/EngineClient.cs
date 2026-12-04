@@ -48,8 +48,7 @@ namespace ZapretDesktop {
                 if(ConflictCheck!=null)return ConflictCheck();
 #endif
                 if(running && !startup.Owned)return false;
-                var processes=Process.GetProcessesByName("winws");bool found=System.Linq.Enumerable.Any(processes,p=>!startup.Owned || (uint)p.Id!=startup.ProcessId);
-                foreach(var process in processes)process.Dispose();return found;
+                return EngineBinary.HasOtherProcess(startup.Owned?(int)startup.ProcessId:0);
             }
         }
         void Connect() {

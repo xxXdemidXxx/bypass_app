@@ -117,7 +117,7 @@ namespace ZapretDesktop {
                     int baseBeforeRelay=starts,tgBeforeRelay=tgStarts;SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());relayOption.Checked=true;
                     var relayWatch=Stopwatch.StartNew();while((bool)typeof(MainForm).GetField("busy",flags).GetValue(form) && relayWatch.ElapsedMilliseconds<5000){Application.DoEvents();Thread.Sleep(10);}
                     Assert(relayOption.Checked && TelegramRelay.Enabled(store.Current) && runner.TelegramRunning && tgStarts==tgBeforeRelay+1 && starts==baseBeforeRelay,"Relay choice reconnects only Telegram and preserves base bypass state");
-                    tabs.SelectedIndex=6;var settingsPage=tabs.TabPages[6];settingsPage.ScrollControlIntoView(relayOption.Parent);Application.DoEvents();Capture(form,Path.Combine(root,"tests","window-telegram-media-settings.png"));tabs.SelectedIndex=1;tabs.TabPages[1].ScrollControlIntoView(other.Parent);
+                    tabs.SelectedIndex=6;((ScrollPage)tabs.TabPages[6]).Reveal(relayOption.Parent);Application.DoEvents();Capture(form,Path.Combine(root,"tests","window-telegram-media-settings.png"));tabs.SelectedIndex=1;((ScrollPage)tabs.TabPages[1]).Reveal(other.Parent);
                     runner.TestStopExternal=()=>{external=false;};SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());other.PerformClick();
                     var stopWatch=Stopwatch.StartNew();while((bool)typeof(MainForm).GetField("busy",flags).GetValue(form) && stopWatch.ElapsedMilliseconds<5000){Application.DoEvents();Thread.Sleep(10);}Assert(!external && !other.Enabled && toggle.Enabled && runner.TelegramRunning,"Stopping external bypass leaves Telegram alive");
                     runner.ConflictCheck=()=>false;typeof(MainForm).GetMethod("Exit",flags).Invoke(form,null);
@@ -548,9 +548,9 @@ namespace ZapretDesktop {
                 if(args.Contains("--shutdown-only")){DriverShutdownTests(root);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);TelegramTests(root,official);Console.WriteLine("PASS: "+count+" shutdown checks");return 0;}
                 if(args.Contains("--telegram-only")){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);TelegramTests(root,official);TelegramTransportTests(root,official);Console.WriteLine("PASS: "+count+" Telegram checks");return 0;}
                 if(args.Contains("--core-updates-only")){
-                    CoreUpdateTests(root,official).GetAwaiter().GetResult();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Core104UiTests(root,official);Console.WriteLine("PASS: "+count+" core update checks");return 0;
+                    CoreUpdateTests(root,official).GetAwaiter().GetResult();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);CoreUpdateUiTests(root,official);ResizeRedrawTests();ScrollPageTests(root,official);Console.WriteLine("PASS: "+count+" core update and UI checks");return 0;
                 }
-                if(args.Contains("--core-network-only")){CoreNetworkTests(root,official).GetAwaiter().GetResult();Console.WriteLine("PASS: "+count+" live core update checks");return 0;}
+                if(args.Contains("--core-network-only")){CoreNetworkTests(root).GetAwaiter().GetResult();Console.WriteLine("PASS: "+count+" live core update checks");return 0;}
                 if(args.Contains("--youtube-doh-only")){
                     System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
                     foreach(var target in ServiceChecks.Targets.Take(2)){
@@ -633,7 +633,7 @@ namespace ZapretDesktop {
                             pages.SelectedIndex = 0;
                         }
                         using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(root, "tests", "window.png")); }
-                        Assert(form.Controls.Count > 0, "Desktop UI constructed and rendered"); ProblemUiChecks(form,root); DiagnosticLogTests(store,root); InteractiveUiChecks(form,root); ResponsiveScreens(form,root); StartupUiTests(root,official);YouTubeDnsUiTests(root);SettingsAndHelpTests(form,store,root);AppUpdateUiTests(store,root); AutomaticUpdateTests(root,official); Core104UiTests(root,official); AppUpdateOutcomeUiTests(store);
+                        Assert(form.Controls.Count > 0, "Desktop UI constructed and rendered"); ProblemUiChecks(form,root); DiagnosticLogTests(store,root); InteractiveUiChecks(form,root); ResponsiveScreens(form,root); StartupUiTests(root,official);YouTubeDnsUiTests(root);SettingsAndHelpTests(form,store,root);AppUpdateUiTests(store,root); AutomaticUpdateTests(root,official); CoreUpdateUiTests(root,official); ResizeRedrawTests(); AppUpdateOutcomeUiTests(store);
                         var tabs = FindTabs(form);
                         for (int i = 1; i < tabs.TabPages.Count; i++) {
                             tabs.SelectedIndex = i; form.PerformLayout(); Application.DoEvents();
@@ -721,21 +721,31 @@ namespace ZapretDesktop {
         static string CoreMetadata(string version,string hash,long size) {
             return UpstreamTrust.Serialize(new{tag_name=version,draft=false,prerelease=false,assets=new[]{new{name="zapret-discord-youtube-"+version+".zip",browser_download_url=UpstreamTrust.ArchiveUrl(version),digest="sha256:"+hash,size=size}}});
         }
-        static async Task CoreNetworkTests(string root,string official) {
-            string folder=Path.Combine(root,"tests","fixture-live-core-"+Guid.NewGuid().ToString("N"));var store=new Store(folder);Copy(official,store.Current);store.Save();
+        static async Task CoreNetworkTests(string root) {
+            string folder=Path.Combine(root,"tests","fixture-live-core-"+Guid.NewGuid().ToString("N"));var store=new Store(folder);
+            store.Settings.Engine="1.10.4";
+            Copy(Path.Combine(root,"downloads","official-1.10.4","zapret-discord-youtube-1.10.4"),store.Current);
+            AddCoreArchive(root,store.Current,"1.10.4");store.Save();
             try {
                 File.WriteAllText(Path.Combine(store.Current,"lists","list-general-user.txt"),"network-check.example\r\n");
                 using(var updater=new Updater(store)) {
-                    var release=await updater.Check();Assert(release.Version=="1.10.4","Live official latest is the requested 1.10.4 release");
+                    var release=await updater.Check();Assert(Updater.IsNewer(release.Version,"1.10.4"),"Live official release is newer than 1.10.4");
                     await updater.Install(release,Console.WriteLine);
-                    Assert(Updater.Version(store.Current)=="1.10.4" && File.ReadAllText(Path.Combine(store.Current,"lists","list-general-user.txt"))=="network-check.example\r\n","Live ZIP installs and preserves lists");
+                    Assert(Updater.Version(store.Current)==release.Version && File.ReadAllText(Path.Combine(store.Current,"lists","list-general-user.txt"))=="network-check.example\r\n","Live ZIP installs and preserves lists");
                     UpstreamTrust.Clear();var inputs=EngineHost.ReadInputs(store.Current);
-                    Assert(inputs.ContainsKey(UpstreamTrust.ReceiptName),"Fresh helper state independently authenticates exact 1.10.4 metadata from GitHub");
+                    Assert(inputs.ContainsKey(UpstreamTrust.ReceiptName),"Fresh helper state independently authenticates the exact release from GitHub");
                     string snapshot=Path.Combine(folder,"snapshot");Directory.CreateDirectory(snapshot);EngineHost.WriteSnapshot(snapshot,inputs,false);Strategy.ValidateEngine(snapshot);
-                    Assert((string)Trust.VerifyEngine(snapshot)["version"]=="1.10.4","Live upstream core passes snapshot and strategy verification without launching its driver");
-                    updater.Rollback();Assert(Updater.Version(store.Current)=="1.10.3","Live core installation can roll back to 1.10.3");
+                    Assert((string)Trust.VerifyEngine(snapshot)["version"]==release.Version,"Live upstream core passes snapshot and strategy verification without launching its driver");
+                    updater.Rollback();Assert(Updater.Version(store.Current)=="1.10.4","Live core installation can roll back to 1.10.4");
                 }
             }finally{UpstreamTrust.Clear();RemoveFixture(folder);}
+        }
+        static string AddCoreArchive(string root,string engine,string version) {
+            string path=Path.Combine(root,"downloads","zapret-discord-youtube-"+version+".zip");
+            string hash=Trust.Hash(path);long size=new FileInfo(path).Length;
+            File.Copy(path,Path.Combine(engine,UpstreamTrust.ArchiveName));
+            File.WriteAllText(Path.Combine(engine,UpstreamTrust.ReceiptName),UpstreamTrust.Serialize(new{version=version,archive_sha256=hash,archive_size=size}));
+            return CoreMetadata(version,hash,size);
         }
         static async Task CoreUpdateTests(string root,string official) {
             string folder=Path.Combine(root,"tests","fixture-core-feed-"+Guid.NewGuid().ToString("N"));
@@ -779,6 +789,18 @@ namespace ZapretDesktop {
                     File.AppendAllText(Path.Combine(store.Current,"bin","winws.exe"),"tamper");Reject(()=>Trust.VerifyEngine(store.Current),"Offline approval still rejects changed executables");File.Copy(Path.Combine(official,"bin","winws.exe"),Path.Combine(store.Current,"bin","winws.exe"),true);
                     string updated=store.Settings.Engine;updater.Rollback();Assert(Updater.Version(store.Current)=="1.10.3" && store.Settings.PreviousEngine==updated && File.ReadAllText(Path.Combine(store.Current,"lists","list-general-user.txt"))=="last-edit.example\r\n","Rollback restores old core while preserving current lists");
                     Assert(Directory.GetDirectories(Path.Combine(store.Root,"data"),"staging-*").Length==0,"All download staging folders are cleaned up");
+                }
+                UpstreamTrust.TestMetadata=version=>metadata;
+                foreach(bool hasUserList in new[]{false,true}) {
+                    var fresh=new Store(Path.Combine(folder,hasUserList?"partial":"empty"));
+                    if(hasUserList)DomainLists.Write(fresh.Current,0,"saved-before-install.example");
+                    using(var updater=new Updater(fresh,new MockHttp{Reply=http.Reply})) {
+                        var release=await updater.Check();
+                        await updater.Install(release,_=>{});
+                    }
+                    var reloaded=new Store(fresh.Root);
+                    Assert(Updater.Version(reloaded.Current)=="1.10.5" && String.IsNullOrEmpty(reloaded.Settings.PreviousEngine),"First installation creates the engine directory and offers no rollback to an absent core");
+                    if(hasUserList)Assert(DomainLists.Read(reloaded.Current,0)=="saved-before-install.example","First installation preserves a user list saved before the core existed");
                 }
                 Assert(Updater.IsNewer("1.10.10","1.10.4") && !Updater.IsNewer("1.10.3","1.10.4") && !Updater.IsNewer("1.10.4","1.10.4"),"Version comparison prevents downgrades");
                 foreach(string bad in new[]{metadata.Replace("sha256:","sha512:"),metadata.Replace("github.com/Flowseal/","github.com/other/"),metadata.Replace("\"draft\":false","\"draft\":true"),metadata.Replace("\"prerelease\":false","\"prerelease\":true")})Reject(()=>UpstreamTrust.ParseRelease(bad),"Invalid or non-stable upstream release rejected");
@@ -969,45 +991,88 @@ namespace ZapretDesktop {
                 Assert(worker.Join(60000),"Automatic update finishes in the real WinForms message loop");if(failure!=null)throw failure;
             }finally{RemoveFixture(folder);}
         }
-        static void Core104UiTests(string root,string official) {
-            string folder=Path.Combine(root,"tests","fixture-core104-ui-"+Guid.NewGuid().ToString("N"));var store=new Store(folder);Copy(official,store.Current);
+        static void CoreUpdateUiTests(string root,string official) {
+            CoreUpdateUiTest(root,official,"1.10.4","291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34");
+            CoreUpdateUiTest(root,official,"2.0.0","d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70");
+            CoreUpdateUiTest(root,Path.Combine(root,"downloads","official-1.10.4","zapret-discord-youtube-1.10.4"),"2.0.0","d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70",true);
+        }
+        static void CoreUpdateUiTest(string root,string official,string version,string hash,bool useStartup=false) {
+            string folder=Path.Combine(root,"tests","fixture-core-ui-"+Guid.NewGuid().ToString("N"));var store=new Store(folder);
+            string initial=Updater.Version(official);store.Settings.Engine=initial;Copy(official,store.Current);
+            if(useStartup)UpstreamTrust.ParseRelease(AddCoreArchive(root,store.Current,initial));
             store.Settings.CheckUpdates=false;store.Settings.AutoAppUpdates=false;store.Save();
             File.WriteAllText(Path.Combine(store.Current,"lists","list-general-user.txt"),"upgrade.example\r\n");
             File.WriteAllText(Path.Combine(store.Current,".upstream-ipset.sha256"),Trust.Hash(Path.Combine(store.Current,"lists","ipset-all.txt")));
-            byte[] archive=File.ReadAllBytes(Path.Combine(root,"downloads","zapret-discord-youtube-1.10.4.zip"));
+            byte[] archive=File.ReadAllBytes(Path.Combine(root,"downloads","zapret-discord-youtube-"+version+".zip"));
+            string screenshots=Path.Combine(root,"tests","window-core-"+initial+"-to-"+version);
             var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;Exception failure=null;
+            var oldRead=StartupService.TestRead;
+            var startupState=new StartupState{Installed=useStartup,Owned=useStartup,Running=useStartup,Engine=initial,Strategy=store.Settings.Strategy};
+            StartupService.TestRead=_=>startupState;
             var thread=new Thread(()=>{
                 try {
                     using(var form=new MainForm(store,false,false,false,false,new ShellUpdates(new MockHttp{Reply=_=>Response(500,"")}),(title,message)=>true,new Updater(store,new MockHttp{AsyncReply=async(url,token)=>{
-                        if(url.EndsWith("/releases/latest"))return Response(200,CoreMetadata("1.10.4","291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34",archive.Length));
+                        if(url.EndsWith("/releases/latest"))return Response(200,CoreMetadata(version,hash,archive.Length));
                         await Task.Delay(300,token);return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new System.Net.Http.ByteArrayContent(archive)};
                     }}))) {
                         form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-2500,-2500);
                         form.Shown+=async(s,e)=>{
-                            var runner=(EngineRunner)typeof(MainForm).GetField("runner",flags).GetValue(form);bool failStart=false;int stops=0,starts=0;
-                            runner.ConflictCheck=()=>false;runner.TestStop=()=>stops++;runner.TestSync=(engine,strategy)=>{};
-                            runner.TestStart=(engine,strategy)=>{starts++;if(failStart && Updater.Version(engine)=="1.10.4")throw new EngineStartException("Тестовый отказ запуска нового ядра");};
+                            var runner=(EngineRunner)typeof(MainForm).GetField("runner",flags).GetValue(form);bool failStart=false;int stops=0,starts=0,syncs=0;
+                            runner.ConflictCheck=()=>false;
+                            runner.TestStop=()=>{stops++;startupState.Running=false;};
+                            runner.TestSync=(engine,strategy)=>{
+                                syncs++;
+                                if(!useStartup)return;
+                                if(failStart)throw new System.ComponentModel.Win32Exception(1223);
+                                startupState.Engine=Path.GetFileName(engine);startupState.Strategy=strategy;
+                            };
+                            runner.TestStart=(engine,strategy)=>{
+                                starts++;
+                                if(failStart && Updater.Version(engine)==version)throw new EngineStartException("Тестовый отказ запуска нового ядра");
+                                startupState.Engine=Path.GetFileName(engine);startupState.Running=useStartup;
+                            };
                             try {
                                 FindTabs(form).SelectedIndex=2;
-                                runner.Start(store.Current,store.Settings.Strategy);int initialStarts=starts;
+                                if(!useStartup)runner.Start(store.Current,store.Settings.Strategy);
+                                int initialStarts=starts;
                                 await (Task)typeof(MainForm).GetMethod("CheckUpdates",flags).Invoke(form,new object[]{false});
                                 var button=(Button)typeof(MainForm).GetField("install",flags).GetValue(form);
                                 Assert(button.Enabled && runner.Running,"Manual core installation is available while the owned bypass is connected");
-                                Capture(form,Path.Combine(root,"tests","window-core104-available.png"));
+                                Capture(form,screenshots+"-available.png");
                                 var pending=(Task)typeof(MainForm).GetMethod("Install",flags).Invoke(form,null);
-                                Assert(runner.Running && stops==0 && store.Settings.Engine=="1.10.3","Core download keeps the old connection running and settings unchanged");
-                                Capture(form,Path.Combine(root,"tests","window-core104-downloading.png"));await pending;
-                                Assert(Updater.Version(store.Current)=="1.10.4" && runner.Running && starts==initialStarts+1 && stops==1,"Actual 1.10.3 to 1.10.4 installation switches once and restores connection through the test transport");
-                                Assert(new Store(folder).Settings.Engine==store.Settings.Engine && File.ReadAllText(Path.Combine(store.Current,"lists","list-general-user.txt"))=="upgrade.example\r\n","Real 1.10.4 ZIP activation preserves user lists and persists the new core");
+                                Assert(runner.Running && stops==0 && syncs==0 && store.Settings.Engine==initial,"Core download keeps the old connection running and settings unchanged");
+                                Capture(form,screenshots+"-downloading.png");await pending;
+                                Assert(Updater.Version(store.Current)==version && runner.Running && syncs==1,"Official core "+version+" is installed and reconnects through the test transport\n"+File.ReadAllText(Path.Combine(folder,"data","app.log")));
+                                if(useStartup)Assert(starts==0 && stops==0 && runner.StartupEngine==store.Settings.Engine,"Running startup service switches to 2.0.0 in one operation without a separate stop or start request");
+                                else Assert(starts==initialStarts+1 && stops==1,"Running desktop process is restarted once after preparation");
+                                Assert(new Store(folder).Settings.Engine==store.Settings.Engine && File.ReadAllText(Path.Combine(store.Current,"lists","list-general-user.txt"))=="upgrade.example\r\n","Official ZIP activation preserves user lists and persists the new core");
                                 string snapshot=Path.Combine(folder,"verified-snapshot");Directory.CreateDirectory(snapshot);EngineHost.WriteSnapshot(snapshot,EngineHost.ReadInputs(store.Current),false);Strategy.ValidateEngine(snapshot);
-                                Assert((string)Trust.VerifyEngine(snapshot)["version"]=="1.10.4","Every 1.10.4 strategy parses and the privileged snapshot passes trust verification");
-                                Capture(form,Path.Combine(root,"tests","window-core104-installed.png"));
-                                runner.Stop();using(var updater=new Updater(store))updater.Rollback();typeof(MainForm).GetMethod("LoadSettings",flags).Invoke(form,null);runner.Start(store.Current,store.Settings.Strategy);
-                                string old=store.Settings.Engine,previous=store.Settings.PreviousEngine;
+                                Assert((string)Trust.VerifyEngine(snapshot)["version"]==version,"Every strategy parses and the privileged snapshot passes trust verification");
+                                if(version=="2.0.0") {
+                                    ServiceScope.Write(snapshot,new ScopeOptions{YouTube=true,Discord=false});
+                                    Strategy.ValidateEngine(snapshot);
+                                    string[] command=Strategy.Split(StartupService.Command(snapshot,"general.bat")).ToArray();
+                                    Assert(command[0]==Path.Combine(snapshot,"bin","winws2.exe") && command.Contains("--chdir"),"Startup uses winws2 with the executable directory for Lua data");
+                                    Assert(command.Contains("--template=h") && command.Contains("--import=h") && command.Contains("--name=GooglevideoWS") && !command.Contains("--name=Discord Voice"),"Strict YouTube scope preserves Lua templates and excludes Discord profiles");
+                                    ServiceScope.Write(snapshot,new ScopeOptions{YouTube=false,Discord=true});
+                                    Strategy.ValidateEngine(snapshot);
+                                    Assert(!Strategy.Split(Strategy.Arguments(snapshot,"general.bat")).Contains("--name=GooglevideoWS"),"Discord-only scope excludes the special YouTube profile");
+                                    store.Settings.Strategy="general (ALT14).bat";
+                                }
+                                Capture(form,screenshots+"-installed.png");
+                                var rollbackButton=(Button)typeof(MainForm).GetField("rollback",flags).GetValue(form);
+                                Assert(rollbackButton.Enabled && runner.Running,"Rollback is available while the new core is connected");
+                                store.Settings.AutoInstallCore=true;store.Save();
+                                await (Task)typeof(MainForm).GetMethod("RollbackCore",flags).Invoke(form,null);
+                                Assert(Updater.Version(store.Current)==initial && store.Settings.Strategy=="general.bat" && runner.Running,"Rollback restores the previous core, selects an available strategy and reconnects");
+                                Assert(!new Store(folder).Settings.AutoInstallCore,"Manual core rollback does not automatically reinstall the newer version");
+                                if(useStartup)Assert(starts==0 && stops==0 && runner.StartupEngine==store.Settings.Engine && Strategy.Split(StartupService.Command(store.Current,store.Settings.Strategy))[0]==Path.Combine(store.Current,"bin","winws.exe"),"Rolling back the service switches back to winws.exe exactly once");
+                                string old=store.Settings.Engine,previous=store.Settings.PreviousEngine;int beforeRetry=syncs;
                                 await (Task)typeof(MainForm).GetMethod("CheckUpdates",flags).Invoke(form,new object[]{false});failStart=true;
                                 await (Task)typeof(MainForm).GetMethod("Install",flags).Invoke(form,null);
                                 Assert(store.Settings.Engine==old && store.Settings.PreviousEngine==previous && new Store(folder).Settings.Engine==old && runner.Running,"Failed new-core startup restores prior settings, previous-version history and the working connection");
-                                Capture(form,Path.Combine(root,"tests","window-core104-restored.png"));
+                                if(useStartup)Assert(syncs==beforeRetry+1 && runner.StartupEngine==old,"Cancelling elevation leaves the previous service running without a second request");
+                                Capture(form,screenshots+"-restored.png");
                             }catch(Exception ex){failure=ex;}
                             finally{typeof(MainForm).GetField("exiting",flags).SetValue(form,true);form.Close();}
                         };
@@ -1015,8 +1080,55 @@ namespace ZapretDesktop {
                     }
                 }catch(Exception ex){failure=ex;}
             });thread.IsBackground=true;thread.SetApartmentState(ApartmentState.STA);thread.Start();
-            try{Assert(thread.Join(60000),"Core 1.10.4 UI scenarios complete in the real WinForms message loop");if(failure!=null)throw failure;}
-            finally{RemoveFixture(folder);}
+            try{Assert(thread.Join(60000),"Core "+version+" update finishes in the WinForms message loop");if(failure!=null)throw failure;}
+            finally{StartupService.TestRead=oldRead;RemoveFixture(folder);}
+        }
+        static void ResizeRedrawTests() {
+            using(var form=new Form{StartPosition=FormStartPosition.Manual,Location=new Point(-2500,-2500)})
+            using(var card=new SurfacePanel{Size=new Size(220,100)})
+            using(var select=new DarkSelect{Size=new Size(180,36)}) {
+                form.Controls.Add(card);card.Controls.Add(select);form.Show();
+                foreach(Control control in new Control[]{card,select}) {
+                    bool fullRedraw=false;
+                    control.Invalidated+=(sender,args)=>fullRedraw|=args.InvalidRect.Contains(control.ClientRectangle);
+                    control.Width+=80;
+                    Assert(fullRedraw,control.GetType().Name+" repaints the area containing the old border after a resize");
+                }
+            }
+        }
+        static void ScrollPageTests(string root,string official) {
+            string folder=Path.Combine(root,"tests","fixture-scroll-page-"+Guid.NewGuid().ToString("N"));
+            try {
+                var store=new Store(folder);Copy(official,store.Current);store.Settings.CheckUpdates=store.Settings.AutoAppUpdates=false;store.Save();
+                using(var form=new MainForm(store,false)) {
+                    form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-2500,-2500);form.Show();
+                    var tabs=FindTabs(form);tabs.SelectedIndex=1;Application.DoEvents();
+                    var page=(ScrollPage)tabs.TabPages[1];var scroll=page.Controls.OfType<SlimScroll>().Single();
+                    Assert(scroll.Visible && !page.AutoScroll && !page.Content.AutoScroll,"Settings uses a themed scrollbar and no native scrolling control");
+                    var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                    typeof(ScrollPage).GetMethod("OnMouseWheel",flags).Invoke(page,new object[]{new HandledMouseEventArgs(MouseButtons.None,0,0,0,-120)});
+                    Assert(scroll.Value>0 && page.Content.Top==-scroll.Value,"Wheel moves the content and thumb together");
+                    var args=new object[]{new Message(),Keys.PageDown};
+                    int before=scroll.Value;typeof(ScrollPage).GetMethod("ProcessCmdKey",flags).Invoke(page,args);
+                    Assert(scroll.Value>before && page.Content.Top==-scroll.Value,"Page Down moves the settings viewport");
+                    scroll.Value=0;
+                    var thumb=(Rectangle)typeof(SlimScroll).GetProperty("Thumb",flags).GetValue(scroll,null);
+                    int x=thumb.Left+thumb.Width/2,y=thumb.Top+thumb.Height/2;
+                    foreach(var action in new[]{"OnMouseDown","OnMouseMove","OnMouseUp"}) {
+                        if(action=="OnMouseMove")y+=40;
+                        typeof(SlimScroll).GetMethod(action,flags).Invoke(scroll,new object[]{new MouseEventArgs(MouseButtons.Left,1,x,y,0)});
+                    }
+                    Assert(scroll.Value>0 && page.Content.Top==-scroll.Value,"Dragging the themed thumb scrolls the settings page");
+                    scroll.Value=0;
+                    var last=AllControls(page).OfType<Button>().Single(xButton=>xButton.Text=="Создать ярлык");
+                    last.Focus();Application.DoEvents();
+                    Assert(page.Content.Parent.ClientRectangle.Contains(page.Content.Parent.RectangleToClient(last.RectangleToScreen(last.ClientRectangle))),"Tab focus can bring the final settings control into view");
+                    scroll.Value=0;Capture(form,Path.Combine(root,"tests","window-themed-scrollbar.png"));
+                    page.Dock=DockStyle.None;page.Height=page.Content.Height+40;Application.DoEvents();
+                    Assert(!scroll.Visible && page.Content.Top==0,"Scrollbar disappears when all content fits");
+                    typeof(MainForm).GetField("exiting",flags).SetValue(form,true);form.Close();
+                }
+            }finally{RemoveFixture(folder);}
         }
         static void ShellRollbackTest(string root){
             string folder=Path.Combine(root,"tests","fixture-rollback-"+Guid.NewGuid().ToString("N")),stage=Path.Combine(folder,"data","app-updates","probe");Directory.CreateDirectory(stage);
@@ -1448,7 +1560,7 @@ namespace ZapretDesktop {
                 var apiClient=(System.Net.Http.HttpClient)typeof(Updater).GetField("client",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(updater);
                 TestApiCredential(apiClient);Release release;
                 try{release=await updater.Check();}finally{apiClient.DefaultRequestHeaders.Authorization=null;}
-                Assert(release.Version == "1.10.4", "Latest official release fetched");
+                Assert(Updater.IsNewer(release.Version,Updater.Version(store.Current)), "Latest official core release is newer than the fixture");
                 await updater.Install(release, Console.WriteLine);
                 Assert(Updater.Version(store.Current) == release.Version, "Verified official ZIP installed");
                 Assert(File.ReadAllText(Path.Combine(store.Current, "lists", "list-general-user.txt")) == "my-service.example\n", "User list survives real update");

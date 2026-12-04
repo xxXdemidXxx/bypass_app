@@ -33,21 +33,34 @@ namespace ZapretDesktop {
         public static string StrategyName(string name) {return name=="general.bat"?"Основная · general":name.Replace("general (","").Replace(").bat","").Replace(".bat","");}
     }
     public sealed class SurfacePanel : Panel {
-        public SurfacePanel(){DoubleBuffered=true;BackColor=Theme.Surface;Padding=new Padding((int)(20*Theme.SystemScale));}
+        public SurfacePanel(){DoubleBuffered=true;SetStyle(ControlStyles.ResizeRedraw,true);BackColor=Theme.Surface;Padding=new Padding((int)(20*Theme.SystemScale));}
         protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);using(var p=Theme.Round(new Rectangle(0,0,Width-1,Height-1),10))using(var pen=new Pen(Theme.Border)) {e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;e.Graphics.DrawPath(pen,p);}}
     }
     public sealed class SlimScroll : Control {
-        int value,maximum,page=1;bool dragging;int dragY,dragValue;
+        int value,maximum,page=1;bool dragging,hover;int dragY,dragValue;
+        internal int WheelStep=3;
         public event Action<int> Changed;
         public int Value{get{return value;}set{int next=Math.Max(0,Math.Min(maximum,value));if(next==this.value)return;this.value=next;Invalidate();if(Changed!=null)Changed(next);}}
         public void SetRange(int max,int visible,int position){maximum=Math.Max(0,max);page=Math.Max(1,visible);value=Math.Max(0,Math.Min(maximum,position));Visible=maximum>0;Invalidate();}
-        public SlimScroll(){Width=(int)(10*Theme.SystemScale);DoubleBuffered=true;Cursor=Cursors.Hand;BackColor=Theme.Surface;}
-        Rectangle Thumb {get{int h=Math.Min(Height,Math.Max(28,Height*page/(maximum+page)));return new Rectangle(2,maximum==0?0:(Height-h)*value/maximum,6,h);}}
-        protected override void OnPaint(PaintEventArgs e){using(var b=new SolidBrush(Color.FromArgb(79,84,92)))using(var p=Theme.Round(Thumb,3)){e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;e.Graphics.FillPath(b,p);}}
+        public SlimScroll(){Width=(int)(10*Theme.SystemScale);DoubleBuffered=true;ResizeRedraw=true;Cursor=Cursors.Hand;BackColor=Theme.Surface;}
+        Rectangle Thumb {get{int h=Math.Min(Height,Math.Max((int)(28*Theme.SystemScale),(int)((long)Height*page/(maximum+page)))),w=Math.Max(4,Width-4);return new Rectangle((Width-w)/2,maximum==0?0:(Height-h)*value/maximum,w,h);}}
+        protected override void OnPaint(PaintEventArgs e) {
+            if(Height<4)return;
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var rail=new Pen(Theme.Border,Math.Max(1,Theme.SystemScale)))e.Graphics.DrawLine(rail,Width/2,1,Width/2,Height-2);
+            var thumb=Thumb;
+            var resting=Color.FromArgb((Theme.Accent.R*3+Theme.Border.R)/4,(Theme.Accent.G*3+Theme.Border.G)/4,(Theme.Accent.B*3+Theme.Border.B)/4);
+            using(var brush=new SolidBrush(dragging || hover?Theme.Accent:resting))
+            using(var path=Theme.Round(thumb,Math.Min(thumb.Width,thumb.Height)/2))e.Graphics.FillPath(brush,path);
+        }
         protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(Thumb.Contains(e.Location)){dragging=true;dragY=e.Y;dragValue=value;Capture=true;}else Value=value+(e.Y<Thumb.Top?-page:page);}
         protected override void OnMouseMove(MouseEventArgs e){if(dragging)Value=dragValue+(e.Y-dragY)*maximum/Math.Max(1,Height-Thumb.Height);}
-        protected override void OnMouseUp(MouseEventArgs e){dragging=false;Capture=false;}
-        protected override void OnMouseWheel(MouseEventArgs e){Value=value-(e.Delta/120)*3;}
+        protected override void OnMouseUp(MouseEventArgs e){dragging=false;Capture=false;Invalidate();}
+        protected override void OnMouseCaptureChanged(EventArgs e){if(!Capture)dragging=false;Invalidate();base.OnMouseCaptureChanged(e);}
+        protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
+        protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
+        internal void ScrollWheel(int delta){Value=value-(int)Math.Round(delta/120.0*WheelStep);}
+        protected override void OnMouseWheel(MouseEventArgs e){ScrollWheel(e.Delta);var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;}
     }
     public sealed class DarkSelect : Control {
         public readonly List<object> Items=new List<object>();int selected=-1;bool hover;ToolStripDropDown popup;
@@ -56,7 +69,7 @@ namespace ZapretDesktop {
         string emptyText="Выберите вариант";public string EmptyText{get{return emptyText;}set{if(emptyText==value)return;emptyText=value;Invalidate();}}
         public int SelectedIndex{get{return selected;}set{int next=value>=0 && value<Items.Count?value:-1;bool change=next!=selected;selected=next;Invalidate();if(change && SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);}}
         public object SelectedItem{get{return selected>=0 && selected<Items.Count?Items[selected]:null;}set{SelectedIndex=Items.IndexOf(value);}}
-        public DarkSelect(){DoubleBuffered=true;TabStop=true;Size=new Size(250,40);BackColor=Theme.Input;ForeColor=Theme.Text;Font=new Font("Segoe UI",10);Cursor=Cursors.Hand;}
+        public DarkSelect(){DoubleBuffered=true;SetStyle(ControlStyles.ResizeRedraw,true);TabStop=true;Size=new Size(250,40);BackColor=Theme.Input;ForeColor=Theme.Text;Font=new Font("Segoe UI",10);Cursor=Cursors.Hand;}
         internal string Display(object value){return Format==null?Convert.ToString(value).Replace(".bat",""):Format(value);}
         protected override void OnPaint(PaintEventArgs e){e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var p=Theme.Round(new Rectangle(0,0,Width-1,Height-1),5))using(var b=new SolidBrush(BackColor))using(var pen=new Pen(Focused?Theme.Accent:hover?Color.FromArgb(92,95,102):Theme.Border)){e.Graphics.FillPath(b,p);e.Graphics.DrawPath(pen,p);}TextRenderer.DrawText(e.Graphics,SelectedItem==null?EmptyText:Display(SelectedItem),Font,new Rectangle(12,0,Width-42,Height),Enabled?ForeColor:Theme.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);using(var pen=new Pen(Theme.Muted,2)){int x=Width-22,y=Height/2-2;e.Graphics.DrawLines(pen,new[]{new Point(x-4,y),new Point(x,y+4),new Point(x+4,y)});}}
         protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}

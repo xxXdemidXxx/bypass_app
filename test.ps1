@@ -7,6 +7,7 @@ if(-not $CoreUpdatesOnly -and -not $TelegramOnly -and -not $ShutdownOnly -and -n
 }
 & (Join-Path $PSScriptRoot 'fetch-engine.ps1')
 & (Join-Path $PSScriptRoot 'fetch-engine.ps1') -Version 1.10.4
+if(-not $TelegramOnly -and -not $ShutdownOnly -and -not $EnginesOnly){ & (Join-Path $PSScriptRoot 'fetch-engine.ps1') -Version 2.0.0 }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $source = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' | ForEach-Object FullName
 $fixture=Join-Path $PSScriptRoot 'tests\fixture-signing'
