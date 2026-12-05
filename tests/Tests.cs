@@ -548,7 +548,7 @@ namespace ZapretDesktop {
                 if(args.Contains("--shutdown-only")){DriverShutdownTests(root);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);TelegramTests(root,official);Console.WriteLine("PASS: "+count+" shutdown checks");return 0;}
                 if(args.Contains("--telegram-only")){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);TelegramTests(root,official);TelegramTransportTests(root,official);Console.WriteLine("PASS: "+count+" Telegram checks");return 0;}
                 if(args.Contains("--core-updates-only")){
-                    CoreUpdateTests(root,official).GetAwaiter().GetResult();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);CoreUpdateUiTests(root,official);ResizeRedrawTests();ScrollPageTests(root,official);Console.WriteLine("PASS: "+count+" core update and UI checks");return 0;
+                    CoreUpdateTests(root,official).GetAwaiter().GetResult();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);CoreUpdateUiTests(root,official);ResizeRedrawTests(root,official);ScrollPageTests(root,official);Console.WriteLine("PASS: "+count+" core update and UI checks");return 0;
                 }
                 if(args.Contains("--core-network-only")){CoreNetworkTests(root).GetAwaiter().GetResult();Console.WriteLine("PASS: "+count+" live core update checks");return 0;}
                 if(args.Contains("--youtube-doh-only")){
@@ -633,7 +633,7 @@ namespace ZapretDesktop {
                             pages.SelectedIndex = 0;
                         }
                         using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(root, "tests", "window.png")); }
-                        Assert(form.Controls.Count > 0, "Desktop UI constructed and rendered"); ProblemUiChecks(form,root); DiagnosticLogTests(store,root); InteractiveUiChecks(form,root); ResponsiveScreens(form,root); StartupUiTests(root,official);YouTubeDnsUiTests(root);SettingsAndHelpTests(form,store,root);AppUpdateUiTests(store,root); AutomaticUpdateTests(root,official); CoreUpdateUiTests(root,official); ResizeRedrawTests(); AppUpdateOutcomeUiTests(store);
+                        Assert(form.Controls.Count > 0, "Desktop UI constructed and rendered"); ProblemUiChecks(form,root); DiagnosticLogTests(store,root); InteractiveUiChecks(form,root); ResponsiveScreens(form,root); StartupUiTests(root,official);YouTubeDnsUiTests(root);SettingsAndHelpTests(form,store,root);AppUpdateUiTests(store,root); AutomaticUpdateTests(root,official); CoreUpdateUiTests(root,official); ResizeRedrawTests(root,official); AppUpdateOutcomeUiTests(store);
                         var tabs = FindTabs(form);
                         for (int i = 1; i < tabs.TabPages.Count; i++) {
                             tabs.SelectedIndex = i; form.PerformLayout(); Application.DoEvents();
@@ -675,27 +675,29 @@ namespace ZapretDesktop {
             Assert((NativeFrame.GetWindowLong(form.Handle,-16)&NativeFrame.Caption)==0,"Native caption absent after window creation");
             SendMessage(form.Handle,0x86,IntPtr.Zero,IntPtr.Zero);SendMessage(form.Handle,0x86,new IntPtr(1),IntPtr.Zero);
             form.WindowState=FormWindowState.Maximized;Application.DoEvents();form.WindowState=FormWindowState.Normal;Application.DoEvents();
-            Assert(form.ClientSize==form.Size && (NativeFrame.GetWindowLong(form.Handle,-16)&NativeFrame.Caption)==0,"Window frame stays removed after activation and maximize/restore");
-            var edges=new[]{new Point(1,form.Height/2),new Point(form.Width-2,form.Height/2),new Point(form.Width/2,1),new Point(1,1),new Point(form.Width-2,1),new Point(form.Width/2,form.Height-2),new Point(1,form.Height-2),new Point(form.Width-2,form.Height-2)};
-            int[] hits={10,11,12,13,14,15,16,17};
-            for(int i=0;i<edges.Length;i++) {
-                Point screen=form.PointToScreen(edges[i]);long packed=(ushort)screen.X|((long)(ushort)screen.Y<<16);
-                Assert(form.GetChildAtPoint(edges[i])==null && SendMessage(form.Handle,0x84,IntPtr.Zero,new IntPtr(packed)).ToInt32()==hits[i],"Window edge and corner "+hits[i]+" reaches native resize handling");
-            }
+            Assert((NativeFrame.GetWindowLong(form.Handle,-16)&NativeFrame.Caption)==0,"Custom caption stays in place after activation and maximize/restore");
+            CheckNativeResizeEdges(form);
             var maximize=AllControls(form).OfType<Button>().Single(x=>x.Name=="MaximizeWindow");
             maximize.PerformClick();Application.DoEvents();
             // Windows can move an off-screen test window to another monitor when maximizing.
             Rectangle work=Screen.FromControl(form).WorkingArea;
-            Assert(form.Visible && form.WindowState==FormWindowState.Maximized && form.Bounds==work,"Actual maximize button keeps the window visible inside monitor working area: visible="+form.Visible+", state="+form.WindowState+", bounds="+form.Bounds+", expected="+work);
+            var client=form.RectangleToScreen(form.ClientRectangle);
+            Assert(form.Visible && form.WindowState==FormWindowState.Maximized && work.Contains(client),"Actual maximize button keeps the client area inside the monitor working area: "+client+" inside "+work);
             maximize.PerformClick();Application.DoEvents();
             Assert(form.Visible && form.WindowState==FormWindowState.Normal,"Actual maximize button restores without hiding to tray");
-            IntPtr data=Marshal.AllocHGlobal(40);
-            try {
-                for(int i=0;i<10;i++)Marshal.WriteInt32(data,i*4,0);
-                NativeFrame.ConstrainMaximize(data,new Rectangle(-1920,-1080,1920,1080),new Rectangle(-1880,-1080,1880,1040),new Size(940,690));
-                Assert(Marshal.ReadInt32(data,8)==1880 && Marshal.ReadInt32(data,12)==1040 && Marshal.ReadInt32(data,16)==40 && Marshal.ReadInt32(data,20)==0,"Maximize uses monitor-relative coordinates on negative-coordinate desktop and respects taskbar");
-            }finally{Marshal.FreeHGlobal(data);}
             using(var picture=new Bitmap(form.Width,form.Height)){var g=Graphics.FromImage(picture);var context=g.GetHdc();try{Assert(PrintWindow(form.Handle,context,0),"Entire native window captured including non-client area");}finally{g.ReleaseHdc(context);g.Dispose();}picture.Save(Path.Combine(root,"tests","window-native.png"));}
+        }
+        static void CheckNativeResizeEdges(MainForm form) {
+            var frame=form.Bounds;
+            var client=form.RectangleToScreen(form.ClientRectangle);
+            Assert(frame.Left<client.Left && frame.Top<client.Top && frame.Right>client.Right && frame.Bottom>client.Bottom,"A native sizing frame surrounds the custom client area");
+            int x=frame.Left+frame.Width/2,y=frame.Top+frame.Height/2;
+            int left=(frame.Left+client.Left)/2,right=(frame.Right+client.Right)/2,top=(frame.Top+client.Top)/2,bottom=(frame.Bottom+client.Bottom)/2;
+            var edges=new[]{new Point(left,y),new Point(right,y),new Point(x,top),new Point(left,top),new Point(right,top),new Point(x,bottom),new Point(left,bottom),new Point(right,bottom)};
+            for(int i=0;i<edges.Length;i++) {
+                long packed=(ushort)edges[i].X|((long)(ushort)edges[i].Y<<16);
+                Assert(SendMessage(form.Handle,0x84,IntPtr.Zero,new IntPtr(packed)).ToInt32()==10+i,"Native edge or corner "+(10+i)+" uses Windows hit testing");
+            }
         }
         sealed class MockHttp : System.Net.Http.HttpMessageHandler {
             public int Calls;public readonly System.Collections.Generic.List<string> Urls=new System.Collections.Generic.List<string>();
@@ -1083,18 +1085,79 @@ namespace ZapretDesktop {
             try{Assert(thread.Join(60000),"Core "+version+" update finishes in the WinForms message loop");if(failure!=null)throw failure;}
             finally{StartupService.TestRead=oldRead;RemoveFixture(folder);}
         }
-        static void ResizeRedrawTests() {
-            using(var form=new Form{StartPosition=FormStartPosition.Manual,Location=new Point(-2500,-2500)})
-            using(var card=new SurfacePanel{Size=new Size(220,100)})
-            using(var select=new DarkSelect{Size=new Size(180,36)}) {
-                form.Controls.Add(card);card.Controls.Add(select);form.Show();
-                foreach(Control control in new Control[]{card,select}) {
-                    bool fullRedraw=false;
-                    control.Invalidated+=(sender,args)=>fullRedraw|=args.InvalidRect.Contains(control.ClientRectangle);
-                    control.Width+=80;
-                    Assert(fullRedraw,control.GetType().Name+" repaints the area containing the old border after a resize");
+        static void ResizeRedrawTests(string root,string official) {
+            string folder=Path.Combine(root,"tests","fixture-resize-"+Guid.NewGuid().ToString("N"));
+            try {
+                var store=new Store(folder);Copy(official,store.Current);
+                store.Settings.CheckUpdates=store.Settings.AutoAppUpdates=false;store.Save();
+                using(var form=new MainForm(store,false)) {
+                    form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-2500,-2500);form.Show();
+                    var tabs=FindTabs(form);
+                    AllControls(form).OfType<SiteEntries>().Single().SetEntries("example.com");
+                    tabs.SelectedIndex=2;Application.DoEvents();
+                    var origin=form.Bounds;
+                    CheckNativeResizeEdges(form);
+                    CheckLiveResize(form);
+                    foreach(int tab in new[]{2,4,0,1,3,5,6}) {
+                        tabs.SelectedIndex=tab;Application.DoEvents();
+                        var page=tabs.TabPages[tab];
+                        var controls=AllControls(page).Where(c=>c.Visible && c.IsHandleCreated &&
+                            (c is ResponsiveControl || c is SurfacePanel || c is DarkSelect || c is FlatAction || c is ToggleOption || c is ThemeChoice)).ToArray();
+                        var redrawn=new System.Collections.Generic.Dictionary<Control,Size>();
+                        InvalidateEventHandler onInvalidated=(sender,args)=>{
+                            var control=(Control)sender;
+                            if(args.InvalidRect.Contains(control.ClientRectangle))redrawn[control]=control.ClientSize;
+                        };
+                        foreach(var control in controls)control.Invalidated+=onInvalidated;
+                        try {
+                            foreach(var edge in new[]{"left","right","top","bottom"})
+                            foreach(int delta in new[]{-32,32,-18,0}) {
+                                var before=controls.ToDictionary(c=>c,c=>c.ClientSize);
+                                redrawn.Clear();
+                                form.Bounds=Rectangle.FromLTRB(origin.Left+(edge=="left"?delta:0),origin.Top+(edge=="top"?delta:0),
+                                    origin.Right+(edge=="right"?delta:0),origin.Bottom+(edge=="bottom"?delta:0));
+                                foreach(var control in controls.Where(c=>c.ClientSize!=before[c])) {
+                                    Size painted;
+                                    Assert(redrawn.TryGetValue(control,out painted) && painted==control.ClientSize,
+                                        page.Text+" / "+control.GetType().Name+" repaints its full new size when dragging the "+edge+" edge");
+                                }
+                                Application.DoEvents();
+                            }
+                        } finally {foreach(var control in controls)control.Invalidated-=onInvalidated;}
+                    }
+                    var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                    typeof(MainForm).GetField("exiting",flags).SetValue(form,true);form.Close();
                 }
+            }finally{RemoveFixture(folder);}
+        }
+        static void CheckLiveResize(MainForm form) {
+            var origin=form.Bounds;
+            var tabs=FindTabs(form);
+            var initialClientSize=form.ClientSize;
+            var initialTabsSize=tabs.Size;
+            var edges=new[]{"left","right","top","bottom"};int[] nativeEdges={1,2,3,6};
+            IntPtr data=Marshal.AllocHGlobal(4*sizeof(int));
+            try {
+                SendMessage(form.Handle,0x231,IntPtr.Zero,IntPtr.Zero);
+                for(int i=0;i<edges.Length;i++)
+                foreach(int distance in new[]{8,16,24,32,24,16,8,0,8,16,8,0}) {
+                    string edge=edges[i];
+                    var bounds=Rectangle.FromLTRB(origin.Left-(edge=="left"?distance:0),origin.Top-(edge=="top"?distance:0),
+                        origin.Right+(edge=="right"?distance:0),origin.Bottom+(edge=="bottom"?distance:0));
+                    var rect=new[]{bounds.Left,bounds.Top,bounds.Right,bounds.Bottom};
+                    Marshal.Copy(rect,0,data,4);
+                    SendMessage(form.Handle,0x214,new IntPtr(nativeEdges[i]),data);
+                    var proposed=new int[4];Marshal.Copy(data,proposed,0,4);
+                    Assert(proposed.SequenceEqual(rect),"Native sizing keeps the other edges stationary on the "+edge+" side");
+                    form.Bounds=bounds;form.Update();
+                    Assert(form.Bounds==bounds && tabs.Width==initialTabsSize.Width+form.ClientSize.Width-initialClientSize.Width &&
+                        tabs.Height==initialTabsSize.Height+form.ClientSize.Height-initialClientSize.Height,"Real controls adapt to each native resize step");
+                }
+            } finally {
+                SendMessage(form.Handle,0x232,IntPtr.Zero,IntPtr.Zero);
+                Marshal.FreeHGlobal(data);
             }
+            form.Bounds=origin;
         }
         static void ScrollPageTests(string root,string official) {
             string folder=Path.Combine(root,"tests","fixture-scroll-page-"+Guid.NewGuid().ToString("N"));

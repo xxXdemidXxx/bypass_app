@@ -541,15 +541,11 @@ namespace ZapretDesktop {
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); AppActivation.Allow(Handle); NativeFrame.Apply(Handle); }
         protected override void WndProc(ref Message m) {
             if ((uint)m.Msg == AppActivation.Message) { Restore(); return; }
-            if(m.Msg==0x83 || m.Msg==0x85){m.Result=IntPtr.Zero;return;}
-            if(m.Msg==0x86){m.Result=new IntPtr(1);return;}
             base.WndProc(ref m);
-            if(m.Msg==0x24){var screen=Screen.FromHandle(m.HWnd);NativeFrame.ConstrainMaximize(m.LParam,screen.Bounds,screen.WorkingArea,MinimumSize);}
-            if(m.Msg==0x84 && WindowState==FormWindowState.Normal){long point=m.LParam.ToInt64();var p=PointToClient(new Point((short)(point&0xffff),(short)((point>>16)&0xffff)));int edge=Px(6);bool left=p.X<edge,right=p.X>=ClientSize.Width-edge,top=p.Y<edge,bottom=p.Y>=ClientSize.Height-edge;int hit=top?(left?13:right?14:12):bottom?(left?16:right?17:15):left?10:right?11:0;if(hit!=0)m.Result=new IntPtr(hit);}
         }
-        protected override CreateParams CreateParams {get{var cp=base.CreateParams;cp.Style=(cp.Style & ~NativeFrame.Caption)|0x40000|0x10000|0x20000;return cp;}}
+        protected override CreateParams CreateParams {get{var cp=base.CreateParams;cp.Style&=~NativeFrame.Caption;return cp;}}
         protected override void OnLoad(EventArgs e) {
-            base.OnLoad(e);NativeFrame.Apply(Handle);
+            base.OnLoad(e);
             var area=Screen.FromControl(this).WorkingArea;
             MinimumSize=new Size(Math.Min(MinimumSize.Width,area.Width-32),Math.Min(MinimumSize.Height,area.Height-32));
             Size=new Size(Math.Min(Width,area.Width-32),Math.Min(Height,area.Height-32));

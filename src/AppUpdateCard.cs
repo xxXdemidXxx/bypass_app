@@ -6,7 +6,7 @@ namespace ZapretDesktop {
     public sealed class UpdateProgress : Control {
         int percent;
         public int Percent {get{return percent;}set{percent=Math.Max(0,Math.Min(100,value));Invalidate();}}
-        public UpdateProgress(){DoubleBuffered=true;BackColor=Theme.Surface;}
+        public UpdateProgress(){DoubleBuffered=true;ResizeRedraw=true;BackColor=Theme.Surface;}
         protected override void OnPaint(PaintEventArgs e){using(var track=new SolidBrush(Theme.Border))e.Graphics.FillRectangle(track,ClientRectangle);using(var fill=new SolidBrush(Theme.Accent))e.Graphics.FillRectangle(fill,0,0,Width*percent/100,Height);}
     }
     public sealed class AppUpdateCard : SurfacePanelBase {

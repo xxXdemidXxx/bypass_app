@@ -9,7 +9,7 @@ namespace ZapretDesktop {
     }
     internal sealed class ThemeChoice : Button {
         internal readonly VisualPalette Palette;
-        internal ThemeChoice(VisualPalette palette){Palette=palette;Name="Theme-"+palette.Id;Text=palette.Name;AccessibleName="Тема: "+palette.Name;Cursor=Cursors.Hand;DoubleBuffered=true;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;}
+        internal ThemeChoice(VisualPalette palette){Palette=palette;Name="Theme-"+palette.Id;Text=palette.Name;AccessibleName="Тема: "+palette.Name;Cursor=Cursors.Hand;DoubleBuffered=true;ResizeRedraw=true;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;}
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.Clear(Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
             float scale=Theme.SystemScale;int p=(int)(12*scale), preview=(int)(55*scale);

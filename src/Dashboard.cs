@@ -5,7 +5,7 @@ using System.Linq;
 using System.Windows.Forms;
 namespace ZapretDesktop {
     public class ResponsiveControl : UserControl {
-        public ResponsiveControl(){AutoScaleMode=AutoScaleMode.None;}
+        public ResponsiveControl(){AutoScaleMode=AutoScaleMode.None;ResizeRedraw=true;}
         protected float uiScale=Theme.SystemScale;
         protected int S(float value){return (int)Math.Round(value*uiScale);}
         protected override void ScaleControl(SizeF factor,BoundsSpecified specified){uiScale*=factor.Width;base.ScaleControl(factor,specified);}

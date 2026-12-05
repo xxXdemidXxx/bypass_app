@@ -4,7 +4,7 @@ using System.Windows.Forms;
 namespace ZapretDesktop {
     public sealed class FlatAction : Button {
         bool hover,down;
-        public FlatAction(){DoubleBuffered=true;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;}
+        public FlatAction(){DoubleBuffered=true;ResizeRedraw=true;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;}
         protected override void OnMouseEnter(System.EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
         protected override void OnMouseLeave(System.EventArgs e){hover=false;down=false;Invalidate();base.OnMouseLeave(e);}
         protected override void OnMouseDown(MouseEventArgs e){down=true;Invalidate();base.OnMouseDown(e);}

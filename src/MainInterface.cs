@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Windows.Forms;
 namespace ZapretDesktop {
     public sealed class ToggleOption : CheckBox {
-        public ToggleOption(){DoubleBuffered=true;AutoSize=false;Height=34;ForeColor=Theme.Text;BackColor=Theme.Surface;Cursor=Cursors.Hand;Font=new Font("Segoe UI",10);}
+        public ToggleOption(){DoubleBuffered=true;ResizeRedraw=true;AutoSize=false;Height=34;ForeColor=Theme.Text;BackColor=Theme.Surface;Cursor=Cursors.Hand;Font=new Font("Segoe UI",10);}
         protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(BackColor);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;int h=(int)(22*Theme.SystemScale),w=(int)(42*Theme.SystemScale);var r=new Rectangle(0,(Height-h)/2,w,h);using(var p=Theme.Round(r,h/2))using(var b=new SolidBrush(Enabled && Checked?Theme.Accent:Theme.Border))e.Graphics.FillPath(b,p);using(var b=new SolidBrush(Theme.Text))e.Graphics.FillEllipse(b,Checked?r.Right-h+3:r.X+3,r.Y+3,h-6,h-6);TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle((int)(54*Theme.SystemScale),0,Width-(int)(54*Theme.SystemScale),Height),Enabled?ForeColor:Theme.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);}
     }
     public sealed partial class MainForm {
@@ -13,11 +13,11 @@ namespace ZapretDesktop {
         ToggleOption telegram,discord,telegramRelay; Button externalBypass; Label telegramStatus,externalStatus; SurfacePanel telegramMedia;
         void BuildInterface() {
             ownerMark=Theme.Label("Проверяем подпись сборки…",8);ownerMark.Dock=DockStyle.Bottom;ownerMark.Height=Px(24);ownerMark.TextAlign=ContentAlignment.MiddleLeft;ownerMark.AutoEllipsis=true;
-            Text="ByPass";ClientSize=new Size(Px(1100),Px(830));MinimumSize=new Size(Px(940),Px(690));FormBorderStyle=FormBorderStyle.None;ControlBox=false;ShowIcon=false;
-            // Leave the form itself exposed at every edge so child panels do
-            // not intercept the native resize hit test.
+            Text="ByPass";FormBorderStyle=FormBorderStyle.Sizable;ShowIcon=false;
+            ClientSize=new Size(Px(1100),Px(830));
+            MinimumSize=SizeFromClientSize(new Size(Px(940),Px(690)));
             Padding=new Padding(Px(6));
-            StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);BackColor=background;ForeColor=Theme.Text;AutoScaleMode=AutoScaleMode.None;Icon=AppIcon.Load();
+            DoubleBuffered=true;StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);BackColor=background;ForeColor=Theme.Text;AutoScaleMode=AutoScaleMode.None;Icon=AppIcon.Load();
             var titlebar=new Panel{Dock=DockStyle.Top,Height=Px(36),BackColor=Theme.Input};var title=Theme.Label(Text,9,true);title.SetBounds(Px(18),Px(0),Px(320),Px(36));title.ForeColor=Theme.Muted;title.TextAlign=ContentAlignment.MiddleLeft;titlebar.Controls.Add(title);
             Button minimize=Theme.Button("−"),maximize=Theme.Button("□"),close=Theme.Button("×");minimize.Name="MinimizeWindow";maximize.Name="MaximizeWindow";close.Name="HideWindow";minimize.AccessibleName="Свернуть";maximize.AccessibleName="Развернуть или восстановить";close.AccessibleName="Скрыть в значок у часов";foreach(var b in new[]{minimize,maximize,close}){b.BackColor=Theme.Input;b.Size=new Size(Px(44),Px(30));titlebar.Controls.Add(b);}titlebar.Resize+=(s,e)=>{close.SetBounds(titlebar.Width-Px(48),Px(3),Px(44),Px(30));maximize.SetBounds(titlebar.Width-Px(94),Px(3),Px(44),Px(30));minimize.SetBounds(titlebar.Width-Px(140),Px(3),Px(44),Px(30));};minimize.Click+=(s,e)=>WindowState=FormWindowState.Minimized;maximize.Click+=(s,e)=>WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;close.Click+=(s,e)=>Hide();
             MouseEventHandler drag=(s,e)=>{if(e.Button==MouseButtons.Left){ReleaseCapture();SendMessage(Handle,0xA1,new IntPtr(2),IntPtr.Zero);}};titlebar.MouseDown+=drag;title.MouseDown+=drag;titlebar.DoubleClick+=(s,e)=>maximize.PerformClick();title.DoubleClick+=(s,e)=>maximize.PerformClick();
