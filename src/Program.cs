@@ -547,7 +547,7 @@ namespace ZapretDesktop {
         protected override void OnLoad(EventArgs e) {
             base.OnLoad(e);
             var area=Screen.FromControl(this).WorkingArea;
-            MinimumSize=new Size(Math.Min(MinimumSize.Width,area.Width-32),Math.Min(MinimumSize.Height,area.Height-32));
+            MinimumSize=new Size(Math.Min(MinimumSize.Width,area.Width),Math.Min(MinimumSize.Height,area.Height));
             Size=new Size(Math.Min(Width,area.Width-32),Math.Min(Height,area.Height-32));
             if(StartPosition==FormStartPosition.CenterScreen)Location=new Point(area.X+(area.Width-Width)/2,area.Y+(area.Height-Height)/2);
         }

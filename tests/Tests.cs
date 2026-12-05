@@ -642,7 +642,12 @@ namespace ZapretDesktop {
                     }
                 } finally { Directory.Delete(temp, true); }
                 Console.WriteLine("PASS: " + count + " checks"); return 0;
-            } catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+            } catch (Exception ex) {
+                Console.Error.WriteLine(ex);
+                if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true")
+                    Console.WriteLine("::error::"+ex.Message.Replace("%","%25").Replace("\r","%0D").Replace("\n","%0A"));
+                return 1;
+            }
         }
         [DllImport("user32.dll")]static extern bool PrintWindow(IntPtr window,IntPtr context,uint flags);
         static void ProblemUiChecks(MainForm form,string root) {
