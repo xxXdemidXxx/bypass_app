@@ -542,6 +542,7 @@ namespace ZapretDesktop {
         protected override void WndProc(ref Message m) {
             if ((uint)m.Msg == AppActivation.Message) { Restore(); return; }
             base.WndProc(ref m);
+            if(m.Msg==0x24){var screen=Screen.FromHandle(m.HWnd);NativeFrame.ConstrainMaximize(m.HWnd,m.LParam,screen.Bounds,screen.WorkingArea);}
         }
         protected override CreateParams CreateParams {get{var cp=base.CreateParams;cp.Style&=~NativeFrame.Caption;return cp;}}
         protected override void OnLoad(EventArgs e) {
