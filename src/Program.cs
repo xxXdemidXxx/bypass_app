@@ -51,6 +51,7 @@ namespace ZapretDesktop {
         YouTubeDnsSession youtubeDns; readonly CancellationTokenSource youtubeCancellation=new CancellationTokenSource();
         string activeStrategy,scanStep=""; int checkEpoch; Task manualCheckTask;
         CancellationTokenSource scanCancellation;
+        CancellationTokenSource coreDownload;
         readonly AppUpdateSession appUpdates;
         readonly Func<string,string,bool> confirmUpdate;
         UpdateNotice updateNotice;
@@ -389,23 +390,34 @@ namespace ZapretDesktop {
                 Append("Отдельное окно YouTube: "+ex.GetBaseException().Message);throw;
             }
         }
-        Task Install(){return InstallCore(false);}
+        Task Install(){
+            if(coreDownload!=null){coreDownload.Cancel();return Task.FromResult(0);}
+            return InstallCore(false);
+        }
         async Task InstallCore(bool automatic) {
             if (busy || scanning || starting || domainEditor.Dirty || release == null) return;
             if(automatic && !store.Settings.AutoInstallCore)return;
             if (runner.Conflict) { if(!automatic)Error(new InvalidOperationException("Сначала выключите другой обход."));else Append("Автообновление ядра отложено: запущен другой обход.");return; }
             if(!automatic && !confirmUpdate("Обновление ядра","Установить новую версию ядра "+release.Version+"?\n\nВаши настройки и списки сохранятся. Предыдущую версию можно будет вернуть."))return;
             string old=store.Settings.Engine;
+            var download=coreDownload=new CancellationTokenSource();
             busy = true; RefreshState();
+            var progress=new Progress<string>(message=>{
+                if(!IsDisposed && coreDownload==download)updateText.Text=message;
+            });
             try {
-                using(var prepared=await updater.Prepare(release,message=>{if(!IsDisposed)updateText.Text=message;Append(message);})) {
+                using(var prepared=await Task.Run(()=>updater.Prepare(release,((IProgress<string>)progress).Report,download.Token))) {
+                    download.Token.ThrowIfCancellationRequested();
+                    coreDownload=null;RefreshState();
                     if(IsDisposed || exiting)return;
                     bool reconnect=await SwitchCore(()=>updater.Activate(prepared));
                     release=null;updateText.Text="Ядро обновлено"+(reconnect?" · подключение восстановлено":"");Append(updateText.Text);
                 }
+            } catch(OperationCanceledException) {
+                if(!IsDisposed)updateText.Text="Загрузка отменена. Текущее ядро сохранено.";
             } catch(Exception failure) {
                 if(!IsDisposed){updateText.Text="Обновление не установлено. "+(store.Settings.Engine==old && (!runner.StartupEnabled || runner.StartupEngine==old)?"Сохранено прежнее ядро.":"Проверьте состояние ядра в журнале.");Error(failure);}
-            } finally {busy=false;if(!IsDisposed)RefreshState();}
+            } finally {coreDownload=null;download.Dispose();busy=false;if(!IsDisposed){RefreshState();if(pendingExit)Exit();}}
         }
         async Task RollbackCore() {
             if(busy || scanning || starting || checkingUpdates || testing || domainEditor.Dirty || String.IsNullOrEmpty(store.Settings.PreviousEngine))return;
@@ -480,12 +492,14 @@ namespace ZapretDesktop {
             dashboard.Cancel.Enabled = scanning && scanCancellation!=null && !scanCancellation.IsCancellationRequested;
             dashboard.Dns.Enabled = !busy && !starting && !scanning && !dnsBusy;
             check.Enabled = !busy && !scanning && !checkingUpdates; install.Enabled = !external && !busy && !scanning && !starting && !checkingUpdates && !testing && !domainEditor.Dirty && release != null;
+            install.Text=coreDownload!=null?"Отменить":"Установить";
+            if(coreDownload!=null)install.Enabled=!coreDownload.IsCancellationRequested;
             rollback.Enabled = !external && !busy && !scanning && !starting && !checkingUpdates && !testing && !domainEditor.Dirty && !String.IsNullOrEmpty(store.Settings.PreviousEngine);
             autoCheck.Enabled = !busy && !checkingUpdates && !store.Settings.AutoInstallCore;autoInstallCore.Enabled=!busy && !checkingUpdates; runChecks.Enabled = !busy && !starting && !scanning && !testing;
             appUpdateCard.Action.Enabled = !appUpdates.Working && !busy && !starting && !scanning && !dnsBusy && (appUpdates.Release==null || !domainEditor.Dirty);
             appUpdateCard.Render(appUpdates,appUpdates.Release!=null && domainEditor.Dirty && !appUpdates.Working?"Сохраните изменения в «Дополнительно», чтобы обновиться.":null);
             appUpdateCard.InstallVersion.Enabled=appUpdateCard.InstallVersion.Enabled && !busy && !starting && !scanning && !dnsBusy && !domainEditor.Dirty;
-            updateNotice.Render(appUpdates.Release==null || appUpdates.ManualVersion?null:appUpdates.Release.Version,ProxyMode || release==null?null:release.Version,appUpdateCard.Action.Enabled,install.Enabled,on || external);
+            updateNotice.Render(appUpdates.Release==null || appUpdates.ManualVersion?null:appUpdates.Release.Version,ProxyMode || release==null || coreDownload!=null?null:release.Version,appUpdateCard.Action.Enabled,install.Enabled,on || external);
             autoShell.Enabled = !appUpdates.Working && !busy && !store.Settings.AutoInstallShell;autoInstallShell.Enabled=!appUpdates.Working && !busy;coreManual.Visible=coreManual.Tag!=null;
             tray.Text = "ByPass — " + (on && runner.TelegramRunning?"оба обхода":on?"Discord и YouTube":runner.TelegramRunning?"Telegram":"выключен");
             RefreshBackendControls();
@@ -528,7 +542,14 @@ namespace ZapretDesktop {
                 if(await appUpdates.Prepare(store.Root)) {
                     await StopChecks();
                     bool reconnect=runner.Running && !runner.StartupEnabled && !appUpdates.ManualVersion;
-                    if(appUpdates.ManualVersion){File.Copy(Path.Combine(store.Root,"data","settings.json"),Path.Combine(Path.GetDirectoryName(appUpdates.Prepared),"settings-before-install.json"),true);await Task.Run(()=>StopAllCore());store.Settings.AutoInstallShell=false;store.Save();runtimeBackup=ShellUpdates.PrepareRuntimeCompatibility(appUpdates.Prepared,store.Current);}
+                    if(appUpdates.ManualVersion){
+                        store.Save();
+                        File.Copy(Path.Combine(store.Root,"data","settings.json"),Path.Combine(Path.GetDirectoryName(appUpdates.Prepared),"settings-before-install.json"),true);
+                        await Task.Run(()=>StopAllCore());
+                        store.Settings.AutoInstallShell=store.Settings.AutoInstallCore=false;
+                        store.Save();LoadSettings();
+                        runtimeBackup=ShellUpdates.PrepareRuntimeCompatibility(appUpdates.Prepared,store.Current);
+                    }
                     appUpdates.Installing();
                     await ShellUpdates.Launch(appUpdates.Prepared,Application.ExecutablePath,reconnect,!Visible);
                     if(!runner.StartupEnabled)runner.Stop();exiting=true;Close();
@@ -553,6 +574,7 @@ namespace ZapretDesktop {
             if(StartPosition==FormStartPosition.CenterScreen)Location=new Point(area.X+(area.Width-Width)/2,area.Y+(area.Height-Height)/2);
         }
         void Exit() {
+            if(coreDownload!=null){pendingExit=true;coreDownload.Cancel();return;}
             if(scanning){pendingExit=true;stopAfterScan=true;if(scanCancellation!=null)scanCancellation.Cancel();return;}
             if(appUpdates.State==AppUpdateState.Downloading){pendingExit=true;appUpdates.Cancel();return;}
             if(appUpdates.State==AppUpdateState.Installing){Restore();tabs.SelectedIndex=2;return;}

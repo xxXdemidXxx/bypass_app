@@ -30,6 +30,17 @@ namespace ZapretDesktop {
             host=host.TrimEnd('.').ToLowerInvariant();
             return Domains(options).Split(',').Any(x=>host==x || host.EndsWith("."+x,StringComparison.Ordinal));
         }
+        // Service scope is applied to an in-memory copy, including v2 templates.
+        // Never change a global Windows TCP setting in restricted mode.
+        static string WithoutTimestamp(string token) {
+            if(token.StartsWith("--lua-desync=",StringComparison.Ordinal)) {
+                return String.Join(":", token.Split(':').Where(field=>!field.StartsWith("tcp_ts=",StringComparison.Ordinal)));
+            }
+            const string prefix="--dpi-desync-fooling=";
+            if(!token.StartsWith(prefix,StringComparison.Ordinal))return token;
+            var parts=token.Substring(prefix.Length).Split(',').Where(x=>x!="ts").ToArray();
+            return parts.Length==0?null:prefix+String.Join(",",parts);
+        }
         internal static void Apply(List<string> tokens,ScopeOptions options,bool modern=false) {
             if(options==null || !options.Strict)return;
             if(!options.YouTube && !options.Discord)throw new InvalidDataException("Нет включённых сервисов.");
@@ -51,16 +62,14 @@ namespace ZapretDesktop {
                 if(ipset || voice && (!options.Discord || !options.Voice) || google && !options.YouTube || media && !options.Discord){profile.Clear();return;}
                 if(!voice && !google && !general && !media){profile.Clear();return;}
                 var clean=profile.Where(x=>!x.StartsWith("--hostlist=") && !x.StartsWith("--hostlist-domains=")).ToList();
-                for(int i=clean.Count-1;i>=0;i--)if(clean[i].StartsWith("--dpi-desync-fooling=")){
-                    var parts=clean[i].Substring("--dpi-desync-fooling=".Length).Split(',').Where(x=>x!="ts").ToArray();
-                    if(parts.Length==0)clean.RemoveAt(i);else clean[i]="--dpi-desync-fooling="+String.Join(",",parts);
-                }
                 if(!voice)clean.Add("--hostlist-domains="+(media?"discord.media":video?"googlevideo.com":google?YouTubeDomains:Domains(options)));
                 add(clean);kept++;profile.Clear();
             };
             foreach(string token in tokens.Skip(first)){if(token=="--new")flush();else profile.Add(token);}flush();
             if(kept==0)throw new InvalidDataException("В стратегии нет профиля для выбранных сервисов.");
-            tokens.Clear();tokens.AddRange(result);
+            tokens.Clear();tokens.AddRange(result.Select(WithoutTimestamp).Where(x=>x!=null));
+            if(Strategy.NeedsTcpTimestamps(String.Join(" ",tokens)))
+                throw new InvalidDataException("Профиль требует изменения TCP timestamps при включённом ограничении сервисов.");
         }
     }
 }

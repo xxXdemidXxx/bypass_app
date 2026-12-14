@@ -1,6 +1,7 @@
 param([switch]$Network,[switch]$CoreUpdatesOnly,[switch]$TelegramOnly,[switch]$ShutdownOnly,[switch]$EnginesOnly,[switch]$ProxyNative)
 $ErrorActionPreference = 'Stop'
 if(-not $CoreUpdatesOnly -and -not $TelegramOnly -and -not $ShutdownOnly -and -not $EnginesOnly){
+    & "$PSScriptRoot\tools\fetch-legacy.ps1"
     & "$PSScriptRoot\tests\PortableKeyTests.ps1"
     & "$PSScriptRoot\tests\ReleaseFlowTests.ps1"
     & "$PSScriptRoot\tools\test-owner-assistant.ps1"
@@ -37,3 +38,13 @@ $legacy=@('tests\legacy-0.4\ShellUpdates.cs','src\Updates.cs','src\Engine.cs','s
 if ($LASTEXITCODE -ne 0) {throw 'Legacy updater bridge build failed'}
 if($EnginesOnly){if($ProxyNative){& $output --engines-only --proxy-native}else{& $output --engines-only}} elseif($ShutdownOnly){& $output --shutdown-only} elseif($TelegramOnly){& $output --telegram-only} elseif($CoreUpdatesOnly){& $output --core-updates-only} elseif ($Network) { & $output --network } else { & $output }
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+if(-not $CoreUpdatesOnly -and -not $TelegramOnly -and -not $ShutdownOnly -and -not $EnginesOnly){
+    Push-Location $PSScriptRoot
+    try {
+        & cargo test --release --locked --features bundled-core
+        if($LASTEXITCODE){throw 'Native tests failed'}
+        & cargo build --release --locked --features bundled-core --bin ByPass
+        if($LASTEXITCODE){throw 'Native startup test build failed'}
+        & "$PSScriptRoot\tests\RustTransition.ps1" -CheckRollback
+    }finally{Pop-Location}
+}

@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
@@ -92,35 +93,56 @@ namespace ZapretDesktop {
             using (var sha = SHA256.Create()) using (var file = File.OpenRead(path))
                 return BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
         }
-        public async Task<PreparedCore> Prepare(Release release, Action<string> progress) {
+        internal TimeSpan DownloadLimit=TimeSpan.FromMinutes(3);
+        public async Task<PreparedCore> Prepare(Release release, Action<string> progress, CancellationToken cancel=default(CancellationToken)) {
+            using(var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel)) {
+                limit.CancelAfter(DownloadLimit);
+                try {return await PrepareCore(release,progress,limit.Token);}
+                catch(Exception) {
+                    if(!limit.IsCancellationRequested)throw;
+                    cancel.ThrowIfCancellationRequested();
+                    throw new TimeoutException("Время загрузки ядра истекло. Повторите попытку.");
+                }
+            }
+        }
+        async Task<PreparedCore> PrepareCore(Release release, Action<string> progress, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
             ValidateRelease(release);
             var staging = Path.Combine(store.Root, "data", "staging-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(staging);
             try {
                 var zip = Path.Combine(staging, "release.zip");
                 progress("Загрузка " + release.Version + "…");
-                using (var response = await client.GetAsync(release.Url, HttpCompletionOption.ResponseHeadersRead)) {
+                using (var response = await client.GetAsync(release.Url, HttpCompletionOption.ResponseHeadersRead,token)) {
                     response.EnsureSuccessStatusCode();
-                    using (var input = await response.Content.ReadAsStreamAsync()) using (var output = File.Create(zip)) {
+                    using (var input = await response.Content.ReadAsStreamAsync())
+                    using (token.Register(input.Dispose))
+                    using (var output = File.Create(zip)) {
                         var buffer = new byte[81920]; long received = 0; int count;
-                        while ((count = await input.ReadAsync(buffer, 0, buffer.Length)) > 0) {
+                        int last=-1;
+                        while ((count = await input.ReadAsync(buffer, 0, buffer.Length,token).ConfigureAwait(false)) > 0) {
                             received += count;
                             if (received > release.Size) throw new InvalidDataException("Архив больше заявленного размера.");
-                            await output.WriteAsync(buffer, 0, count);
+                            await output.WriteAsync(buffer, 0, count,token).ConfigureAwait(false);
+                            int percent=(int)(received*100/release.Size);
+                            if(percent!=last){last=percent;progress("Загрузка "+release.Version+" · "+percent+"%");}
                         }
                         if (received != release.Size) throw new InvalidDataException("Архив загружен не полностью.");
                     }
                 }
+                token.ThrowIfCancellationRequested();
                 if (!String.Equals("sha256:" + Hash(zip), release.Digest, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("SHA-256 архива не совпадает. Обновление отменено.");
                 progress("Проверка файлов и сохранение ваших настроек…");
                 var extracted = Path.Combine(staging, "unpacked");
-                await Task.Run(() => Extract(zip, extracted));
+                await Task.Run(() => Extract(zip, extracted),token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 var engine = FindEngine(extracted);
                 File.Copy(zip,Path.Combine(engine,UpstreamTrust.ArchiveName));
                 File.WriteAllText(Path.Combine(engine,UpstreamTrust.ReceiptName),UpstreamTrust.Serialize(new{version=release.Version,archive_sha256=release.Digest.Substring(7).ToLowerInvariant(),archive_size=release.Size}));
                 Trust.VerifyEngine(engine);Strategy.ValidateEngine(engine);
                 if(Version(engine)!=release.Version)throw new InvalidDataException("Версия ядра внутри архива не совпадает с выпуском.");
                 File.WriteAllText(Path.Combine(engine, ".upstream-ipset.sha256"), Hash(Path.Combine(engine, "lists", "ipset-all.txt")));
+                token.ThrowIfCancellationRequested();
                 return new PreparedCore{Staging=staging,Engine=engine,Version=release.Version};
             } catch {try{Directory.Delete(staging,true);}catch{}throw;}
         }
@@ -153,17 +175,30 @@ namespace ZapretDesktop {
             Strategy.ValidateEngine(store.EnginePath(previous));
             var current = store.Settings.Engine;
             // Stage the rollback so a failed copy cannot damage the saved previous engine.
-            var restored = "rollback-" + Guid.NewGuid().ToString("N");
-            var destination = store.EnginePath(restored);
-            CopyTree(store.EnginePath(previous), destination);
-            Preserve(store.Current, destination);Trust.VerifyEngine(destination); Strategy.ValidateEngine(destination);
-            string nextStrategy = AvailableStrategy(destination);
+            if(String.Equals(previous,current,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Неверная история версий ядра.");
+            var destination = store.EnginePath("rollback-" + Guid.NewGuid().ToString("N"));
+            string original=store.EnginePath(previous),backup=destination+".old";
             var strategy = store.Settings.Strategy;
             bool autoInstall = store.Settings.AutoInstallCore;
-            store.Settings.Engine = restored; store.Settings.PreviousEngine = current;
-            store.Settings.Strategy = nextStrategy;
-            store.Settings.AutoInstallCore = false;
-            try { store.Save(); } catch { store.Settings.Engine = current; store.Settings.PreviousEngine = previous; store.Settings.Strategy = strategy; store.Settings.AutoInstallCore = autoInstall; throw; }
+            try {
+                CopyTree(original, destination);
+                Preserve(store.Current, destination);Trust.VerifyEngine(destination); Strategy.ValidateEngine(destination);
+                string nextStrategy = AvailableStrategy(destination);
+                Directory.Move(original,backup);
+                try {
+                    Directory.Move(destination,original);
+                    store.Settings.Engine=previous;store.Settings.PreviousEngine=current;
+                    store.Settings.Strategy=nextStrategy;store.Settings.AutoInstallCore=false;
+                    store.Save();
+                } catch {
+                    store.Settings.Engine=current;store.Settings.PreviousEngine=previous;
+                    store.Settings.Strategy=strategy;store.Settings.AutoInstallCore=autoInstall;
+                    if(Directory.Exists(original))Directory.Move(original,destination);
+                    Directory.Move(backup,original);
+                    throw;
+                }
+                try{Directory.Delete(backup,true);}catch(IOException){}
+            } finally {if(Directory.Exists(destination))Directory.Delete(destination,true);}
         }
         string AvailableStrategy(string engine) {
             var profiles = Store.Strategies(engine);

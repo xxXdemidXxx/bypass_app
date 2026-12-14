@@ -235,24 +235,45 @@ namespace ZapretDesktop {
                 pid=Int32.Parse(args[1]);string source=Application.ExecutablePath;
                 root=InstallationRoot(source,args[2]);target=Path.GetFullPath(args[2]);
                 RecoverLegacyProof(source).GetAwaiter().GetResult();ValidatePrepared(source);
+#if RUST_MIGRATION
+                var payload=Transition.Verify(source,target,pid);
+#endif
                 if(handshake)File.WriteAllText(Path.Combine(Path.GetDirectoryName(source),"helper-ready.txt"),"ready");
                 WaitForExit(pid);
                 backup=target+".previous";configBackup=target+".config.previous";
+#if RUST_MIGRATION
+                Transition.BackupSettings(source,root);
+                var temp=target+"."+Guid.NewGuid().ToString("N")+".new";
+                using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))output.Write(payload,0,payload.Length);
+#else
                 var temp=target+".new";File.Copy(source,temp,true);
+#endif
                 for(int attempt=0;;attempt++) {try{File.Replace(temp,target,backup,true);replaced=true;break;}catch(IOException){if(attempt>=30)throw;Thread.Sleep(200);}}
+#if RUST_MIGRATION
+                Transition.CheckInstalled(target,payload);
+#else
                 File.Copy(source+".config",target+".config.new",true);
                 if(File.Exists(target+".config")){File.Replace(target+".config.new",target+".config",configBackup,true);configReplaced=true;}
                 else {File.Move(target+".config.new",target+".config");configCreated=true;}
+#endif
                 string identity=Path.Combine(root,OwnerIdentity.ProofName);oldProof=File.Exists(identity)?File.ReadAllText(identity):null;
                 File.WriteAllText(identity,File.ReadAllText(Path.Combine(Path.GetDirectoryName(source),OwnerIdentity.ProofName)));proofReplaced=true;
                 WriteOutcome(root,true,null);
+#if RUST_MIGRATION
+                Transition.Start(target,root,reconnect,tray,payload);
+#else
                 Process.Start(new ProcessStartInfo(target,(reconnect?"--connect":"")+(tray?" --tray":"")){UseShellExecute=true,WorkingDirectory=root});
+#endif
             }catch(Exception ex) {
                 try {if(proofReplaced){string identity=Path.Combine(root,OwnerIdentity.ProofName);if(oldProof==null)File.Delete(identity);else File.WriteAllText(identity,oldProof);}if(configReplaced)File.Copy(configBackup,target+".config",true);else if(configCreated)File.Delete(target+".config");if(replaced)File.Copy(backup,target,true);}catch{}
                 // The existing application displays the result in its Updates tab.
                 // A helper must never open an error dialog or expose internal details.
                 bool parentAlive=false;try{using(var parent=Process.GetProcessById(pid))parentAlive=!parent.HasExited;}catch{}
                 if(root!=null && target!=null) {
+#if RUST_MIGRATION
+                    Environment.ExitCode=1;
+                    if(!replaced)return;
+#endif
                     try{WriteOutcome(root,false,ex.Message);}catch{}
                     if(!handshake || !parentAlive) {
                         try{WaitForExit(pid);if(File.Exists(target))Process.Start(new ProcessStartInfo(target,(reconnect?"--connect":"")+(tray?" --tray":"")){UseShellExecute=true,WorkingDirectory=root});}catch{}

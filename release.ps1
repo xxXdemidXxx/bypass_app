@@ -21,7 +21,11 @@ try {
     $branch=git -C $root branch --show-current
     if($LASTEXITCODE -ne 0 -or $branch -ne 'main'){throw 'Release from the official main checkout'}
     $remote=git -C $root remote get-url origin
-    if($LASTEXITCODE -ne 0 -or $remote -notin @("https://github.com/$repository.git","https://github.com/$repository","git@github.com:$repository.git")){throw 'Origin does not identify the official repository'}
+    if($LASTEXITCODE -ne 0){throw 'Cannot determine origin'}
+    Assert-ByPassOrigin $remote
+    $pushTargets=@(git -C $root remote get-url --push --all origin)
+    if($LASTEXITCODE -ne 0 -or $pushTargets.Count -ne 1){throw 'Expected one official push destination'}
+    Assert-ByPassOrigin $pushTargets[0]
     $versionMatch=[regex]::Match((Get-Content -LiteralPath "$root\src\Version.cs" -Raw),'Value = "([0-9.]+)"')
     if(-not $versionMatch.Success){throw 'Application version was not found'}
     $version=([version]$versionMatch.Groups[1].Value).ToString(3)

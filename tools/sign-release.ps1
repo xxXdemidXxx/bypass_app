@@ -8,8 +8,13 @@ $reportPath=Join-Path $ReleaseDirectory 'security-report.json'
 $report=Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
 if($report.result -ne 'clean' -or $report.exit_code -ne 0 -or (ConvertTo-ByPassUtcTime $report.scanned_at) -lt [DateTime]::UtcNow.AddDays(-1)){throw 'A successful antivirus scan from the last 24 hours is required before signing'}
 foreach($entry in $report.files){$path=Join-Path $ReleaseDirectory $entry.name;if((Get-Item -LiteralPath $path).Length -ne $entry.size -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256){throw "Release file changed after antivirus scan: $($entry.name)"}}
-$asset=$metadata.assets[0];$path=Join-Path $ReleaseDirectory $asset.name
-if($asset.digest -ne 'sha256:'+(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -or $asset.size -ne (Get-Item -LiteralPath $path).Length){throw 'Manifest archive hash or size does not match the build'}
+if($metadata.assets.Count -ne 2 -or $metadata.assets[0].name -ne "Obhod-$($metadata.tag_name.TrimStart('v'))-win-x64.zip" -or $metadata.assets[1].name -ne 'ByPass-win-x64.zip'){throw 'Expected compatibility ZIP followed by native ZIP'}
+foreach($asset in $metadata.assets){
+    $path=Join-Path $ReleaseDirectory $asset.name
+    if($asset.digest -ne 'sha256:'+(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -or $asset.size -ne (Get-Item -LiteralPath $path).Length -or $asset.size -gt 64MB){throw 'Manifest archive hash or size does not match the build'}
+    if(@($report.files | Where-Object name -eq $asset.name).Count -ne 1){throw 'Missing scan for release asset'}
+}
+$path=Join-Path $ReleaseDirectory $metadata.assets[0].name
 # Validate the signed per-file hashes against the exact reviewed archive too.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive=[IO.Compression.ZipFile]::OpenRead($path)
@@ -32,6 +37,17 @@ try {
         $stream=$entry.Open();$sha=[Security.Cryptography.SHA256]::Create()
         try{$actual=([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($actual -ne $metadata.shell_files[$pair[1]]){throw 'Shell hashes differ from reviewed archive'}}finally{$stream.Dispose();$sha.Dispose()}
     }
+}finally{$archive.Dispose()}
+if($identity.shell_files.native -notmatch '^[a-f0-9]{64}$' -or $identity.shell_files.native -ne $metadata.shell_files.native){throw 'Native receipt mismatch'}
+$archive=[IO.Compression.ZipFile]::OpenRead((Join-Path $ReleaseDirectory $metadata.assets[1].name))
+try {
+    $entry=$archive.GetEntry('ByPass/ByPass.exe')
+    $stream=$entry.Open()
+    try{$actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()}finally{$stream.Dispose()}
+    if($actual -ne $metadata.shell_files.native){throw 'Native executable differs from build receipt'}
+    $reader=[IO.StreamReader]::new($archive.GetEntry('ByPass/build-proof.json').Open())
+    try{$nativeReceipt=$reader.ReadToEnd() | ConvertFrom-Json}finally{$reader.Dispose()}
+    if($nativeReceipt.signed_payload -ne $receipt.signed_payload -or $nativeReceipt.signature -ne $receipt.signature){throw 'Mismatched native receipt'}
 }finally{$archive.Dispose()}
 $metadata.security_report_sha256=(Get-FileHash -LiteralPath $reportPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $metadata.issued_at=[DateTime]::UtcNow.ToString('o')

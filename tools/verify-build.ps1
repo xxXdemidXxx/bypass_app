@@ -15,8 +15,13 @@ try {
     if(-not $public.VerifyData($bytes,[Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'),[Convert]::FromBase64String($receipt.signature))){throw 'Build signature is invalid'}
     $signed=[Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
     if($signed.schema -ne 1 -or $signed.kind -ne 'ByPass-build' -or $signed.owner -ne 'xxXdemidXxx'){throw 'Build does not identify the official ByPass author'}
-    if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $signed.shell_files.exe -or (Get-FileHash -LiteralPath ($exe+'.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $signed.shell_files.config){throw 'Executable or configuration differs from the signed build'}
-    if([Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3) -ne $signed.version){throw 'Executable version differs from signed build'}
+    $hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    if($signed.shell_files.native -and $hash -eq $signed.shell_files.native){
+        if(([version][Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion).ToString(3) -ne $signed.version){throw 'Native executable version differs from signed build'}
+    }else{
+        if($hash -ne $signed.shell_files.exe -or (Get-FileHash -LiteralPath ($exe+'.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $signed.shell_files.config){throw 'Executable or configuration differs from the signed build'}
+        if([Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3) -ne $signed.version){throw 'Executable version differs from signed build'}
+    }
     Write-Output "Verified ByPass $($signed.version); author: $($signed.owner); source commit: $($signed.source_commit)."
     Write-Output "Public key SHA-256: $fingerprint"
 }finally{$public.Dispose()}

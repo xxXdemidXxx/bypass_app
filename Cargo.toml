@@ -1,0 +1,55 @@
+[package]
+name = "bypass"
+version = "0.8.0"
+edition = "2021"
+publish = false
+
+[features]
+bundled-core = []
+
+[[bin]]
+name = "ByPass"
+path = "native/main.rs"
+
+[dependencies]
+anyhow = "1"
+aes = "0.8"
+tiny-skia = {version = "0.11", default-features = false, features = ["std","simd","png-format"]}
+ctr = "0.9"
+libloading = "0.8"
+socket2 = "0.6"
+tokio = { version = "1", features = ["rt", "time"] }
+native-tls = "0.2"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+winreg = "0.55"
+base64 = "0.22"
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "wgpu"] }
+wgpu = {version = "24", default-features = false, features = ["dx12"]}
+image = { version = "0.25", default-features = false, features = ["png"] }
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls", "json", "socks"] }
+rsa = { version = "0.9", features = ["sha2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+raw-window-handle = "0.6"
+windows = { version = "0.58", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Pipes",
+  "Win32_System_Registry", "Win32_System_Services", "Win32_System_IO", "Win32_System_Com",
+  "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi",
+  "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Controls_Dialogs","Win32_System_SystemInformation"
+] }
+
+[dev-dependencies]
+winit = {version = "0.30", default-features = false, features = ["rwh_06"]}
+png = "0.17"
+gif = "0.13"
+
+[profile.release]
+strip = true
+opt-level = 2

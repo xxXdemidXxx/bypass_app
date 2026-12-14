@@ -14,14 +14,30 @@ $appDir = Join-Path $stage 'Obhod'
 New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "dist\Obhod-$version.exe") -Destination (Join-Path $appDir 'Obhod.exe')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "dist\Obhod-$version.exe.config") -Destination (Join-Path $appDir 'Obhod.exe.config')
+$native=Join-Path $PSScriptRoot "dist\ByPass-$version.exe"
+$files=@{
+    exe=(Get-FileHash -LiteralPath (Join-Path $appDir 'Obhod.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+    config=(Get-FileHash -LiteralPath (Join-Path $appDir 'Obhod.exe.config') -Algorithm SHA256).Hash.ToLowerInvariant()
+    native=(Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash.ToLowerInvariant()
+}
 if($OwnerSignature) {
     if(& git -C $PSScriptRoot status --porcelain){throw 'Owner signature requires a clean committed source tree'}
     . "$PSScriptRoot\tools\signing.ps1"
-    $buildProof=@{schema=1;kind='ByPass-build';owner='xxXdemidXxx';version=$version;source_commit=(& git -C $PSScriptRoot rev-parse HEAD);shell_files=@{exe=(Get-FileHash -LiteralPath (Join-Path $appDir 'Obhod.exe') -Algorithm SHA256).Hash.ToLowerInvariant();config=(Get-FileHash -LiteralPath (Join-Path $appDir 'Obhod.exe.config') -Algorithm SHA256).Hash.ToLowerInvariant()}} | ConvertTo-Json -Depth 8 -Compress
+    $buildProof=@{schema=1;kind='ByPass-build';owner='xxXdemidXxx';version=$version;source_commit=(& git -C $PSScriptRoot rev-parse HEAD);shell_files=$files} | ConvertTo-Json -Depth 8 -Compress
     $key=Get-ByPassSigningKey
     try{[IO.File]::WriteAllText((Join-Path $appDir 'build-proof.json'),(Add-ByPassSignature -Json $buildProof -Key $key),[Text.UTF8Encoding]::new($false))}finally{$key.Dispose()}
     Copy-Item -LiteralPath (Join-Path $appDir 'build-proof.json') -Destination (Join-Path $releaseDir 'build-proof.json') -Force
 }
+# The managed bridge is only for installed .NET clients. They already have a
+# core and only extract the three files in this archive.
+$zip = Join-Path $releaseDir "Obhod-$version-win-x64.zip"
+Compress-Archive -LiteralPath $appDir -DestinationPath $zip -Force
+$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+Set-Content -LiteralPath ($zip + '.sha256.txt') -Value "$hash  Obhod-$version-win-x64.zip" -Encoding ASCII
+$appDir = Join-Path $stage 'ByPass'
+New-Item -ItemType Directory -Path $appDir | Out-Null
+Copy-Item -LiteralPath $native -Destination (Join-Path $appDir 'ByPass.exe')
+if($OwnerSignature){Copy-Item -LiteralPath (Join-Path $releaseDir 'build-proof.json') -Destination $appDir}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination $appDir
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses') -Destination (Join-Path $appDir 'licenses') -Recurse
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'TESTING-GUIDE.txt') -Destination (Join-Path $appDir 'GUIDE.txt')
@@ -46,18 +62,8 @@ foreach ($file in @('list-general-user.txt','list-exclude-user.txt','ipset-exclu
 $ipsetHash = (Get-FileHash -LiteralPath (Join-Path $engine 'lists\ipset-all.txt') -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath (Join-Path $engine '.upstream-ipset.sha256') -Value $ipsetHash -Encoding ASCII
 @{Engine=$coreVersion;PreviousEngine='';Strategy='general.bat';CheckUpdates=$true;AutoAppUpdates=$true} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appDir 'data\settings.json') -Encoding UTF8
-$zip = Join-Path $releaseDir "Obhod-$version-win-x64.zip"
-Compress-Archive -LiteralPath $appDir -DestinationPath $zip -Force
-$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -LiteralPath ($zip + '.sha256.txt') -Value "$hash  Obhod-$version-win-x64.zip" -Encoding ASCII
-# Old updaters require both the Obhod asset name and Obhod/Obhod.exe layout.
-# New users receive the same runtime with ByPass folder and executable names.
-$brandDir = Join-Path $stage 'ByPass'
-Copy-Item -LiteralPath $appDir -Destination $brandDir -Recurse
-Rename-Item -LiteralPath (Join-Path $brandDir 'Obhod.exe') -NewName 'ByPass.exe'
-Rename-Item -LiteralPath (Join-Path $brandDir 'Obhod.exe.config') -NewName 'ByPass.exe.config'
 $download = Join-Path $releaseDir 'ByPass-win-x64.zip'
-Compress-Archive -LiteralPath $brandDir -DestinationPath $download -Force
+Compress-Archive -LiteralPath $appDir -DestinationPath $download -Force
 $downloadHash = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath ($download + '.sha256.txt') -Value "$downloadHash  ByPass-win-x64.zip" -Encoding ASCII
 Write-Output "Download: $download"
@@ -67,11 +73,15 @@ $metadata = @{
     schema=1
     source_commit=(& git -C $PSScriptRoot rev-parse HEAD)
     source_dirty=([bool](& git -C $PSScriptRoot status --porcelain))
-    shell_files=@{exe=(Get-FileHash -LiteralPath (Join-Path $appDir 'Obhod.exe') -Algorithm SHA256).Hash.ToLowerInvariant();config=(Get-FileHash -LiteralPath (Join-Path $appDir 'Obhod.exe.config') -Algorithm SHA256).Hash.ToLowerInvariant()}
+    shell_files=$files
     tag_name="v$version";draft=$false;prerelease=$false
-    assets=@(@{name="Obhod-$version-win-x64.zip";browser_download_url="https://github.com/xxXdemidXxx/discord_obhod_app/releases/download/v$version/Obhod-$version-win-x64.zip";size=(Get-Item -LiteralPath $zip).Length;digest="sha256:$hash"})
+    assets=@(
+        @{name="Obhod-$version-win-x64.zip";browser_download_url="https://github.com/xxXdemidXxx/discord_obhod_app/releases/download/v$version/Obhod-$version-win-x64.zip";size=(Get-Item -LiteralPath $zip).Length;digest="sha256:$hash"}
+        @{name="ByPass-win-x64.zip";browser_download_url="https://github.com/xxXdemidXxx/bypass_app/releases/download/v$version/ByPass-win-x64.zip";size=(Get-Item -LiteralPath $download).Length;digest="sha256:$downloadHash"}
+    )
 } | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $releaseDir 'update-unsigned.json'),$metadata,(New-Object Text.UTF8Encoding($false)))
+& "$PSScriptRoot\tests\PackageTests.ps1" -ReleaseDirectory $releaseDir
 # Do not leave an older signed manifest beside a newly built archive.
 if(Test-Path -LiteralPath (Join-Path $releaseDir 'update.json')){Remove-Item -LiteralPath (Join-Path $releaseDir 'update.json')}
 $resolvedStage=[IO.Path]::GetFullPath($stage)

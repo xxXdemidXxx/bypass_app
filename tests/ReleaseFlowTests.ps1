@@ -4,6 +4,15 @@ $releaseChecks=0
 function Assert-ReleaseFlow($Condition,[string]$Name){if(-not $Condition){throw $Name};$script:releaseChecks++}
 function Assert-ReleaseReject([scriptblock]$Action,[string]$Name){$rejected=$false;try{& $Action | Out-Null}catch{$rejected=$true};Assert-ReleaseFlow $rejected $Name}
 $releaseRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+foreach($name in @('xxXdemidXxx/bypass_app','xxXdemidXxx/discord_obhod_app')){
+    foreach($remote in @("https://github.com/$name.git","https://github.com/$name","git@github.com:$name.git")){
+        Assert-ByPassOrigin $remote
+        $script:releaseChecks++
+    }
+}
+foreach($remote in @('','https://github.com/other/bypass_app.git','https://github.com/xxXdemidXxx/bypass_app.git/fork','https://github.com.example.org/xxXdemidXxx/bypass_app.git')){
+    Assert-ReleaseReject {Assert-ByPassOrigin $remote} 'Untrusted origin accepted'
+}
 $releasePaths=@(Resolve-ByPassReleaseFiles $releaseRoot @('src/Version.cs','security/update-public.xml','tools/release-flow.ps1'))
 Assert-ReleaseFlow ($releasePaths.Count -eq 3 -and $releasePaths[0] -eq 'src/Version.cs') 'Explicit source files rejected'
 foreach($path in @('../outside.txt','secrets/release.key','backup.key-backup.json','publisher.pfx','publisher.p12','key.private.xml','releases/update.json','downloads/archive.zip','.git/config','tests/fixture-example/key.xml')){

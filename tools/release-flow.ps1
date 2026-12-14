@@ -1,5 +1,13 @@
 $ErrorActionPreference='Stop'
 
+function Assert-ByPassOrigin {
+    param([string]$Remote)
+    foreach ($name in @('xxXdemidXxx/bypass_app','xxXdemidXxx/discord_obhod_app')) {
+        if ($Remote -in @("https://github.com/$name.git","https://github.com/$name","git@github.com:$name.git")) { return }
+    }
+    throw 'Origin does not identify the official repository'
+}
+
 function Resolve-ByPassReleaseFiles {
     param([string]$Root,[string[]]$Files)
     $prefix=[IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar)+[IO.Path]::DirectorySeparatorChar

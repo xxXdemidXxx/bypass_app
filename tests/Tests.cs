@@ -774,6 +774,16 @@ namespace ZapretDesktop {
                 File.WriteAllText(Path.Combine(store.Current,"utils","game_filter.enabled"),"tcp\r\n");
                 using(var updater=new Updater(store,http)) {
                     var release=await updater.Check();Assert(release.Version=="1.10.5" && http.Calls==1 && downloads==0,"Future upstream release is discovered directly without owner approval or a new shell");
+                    using(var slow=new Updater(store,new MockHttp{Reply=_=>new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new System.Net.Http.StreamContent(new WaitingStream())}})){
+                        slow.DownloadLimit=TimeSpan.FromMilliseconds(150);
+                        bool timedOut=false;try{await slow.Prepare(release,_=>{});}catch(TimeoutException){timedOut=true;}
+                        Assert(timedOut && before==Trust.Hash(settings),"Stalled body honours the end-to-end deadline");
+                        using(var cancel=new CancellationTokenSource(100)){
+                            slow.DownloadLimit=TimeSpan.FromSeconds(4);
+                            bool cancelled=false;try{await slow.Prepare(release,_=>{},cancel.Token);}catch(OperationCanceledException){cancelled=true;}
+                            Assert(cancelled && before==Trust.Hash(settings),"User cancellation during core download leaves settings unchanged");
+                        }
+                    }
                     corrupt=true;bool rejected=false;try{await updater.Install(release,_=>{});}catch(InvalidDataException){rejected=true;}
                     Assert(rejected && before==Trust.Hash(settings) && store.Settings.Engine==initial,"Corrupt download preserves installed core and settings");corrupt=false;
                     using(var prepared=await updater.Prepare(release,_=>{})) {
@@ -795,6 +805,8 @@ namespace ZapretDesktop {
                     Assert(Trust.VerifyEngine(store.Current)!=null,"Persisted administrator approval allows offline verification after process restart");
                     File.AppendAllText(Path.Combine(store.Current,"bin","winws.exe"),"tamper");Reject(()=>Trust.VerifyEngine(store.Current),"Offline approval still rejects changed executables");File.Copy(Path.Combine(official,"bin","winws.exe"),Path.Combine(store.Current,"bin","winws.exe"),true);
                     string updated=store.Settings.Engine;updater.Rollback();Assert(Updater.Version(store.Current)=="1.10.3" && store.Settings.PreviousEngine==updated && File.ReadAllText(Path.Combine(store.Current,"lists","list-general-user.txt"))=="last-edit.example\r\n","Rollback restores old core while preserving current lists");
+                    updater.Rollback();updater.Rollback();
+                    Assert(Directory.GetDirectories(Path.GetDirectoryName(store.Current)).Length==2,"Repeated rollback keeps exactly two engine directories");
                     Assert(Directory.GetDirectories(Path.Combine(store.Root,"data"),"staging-*").Length==0,"All download staging folders are cleaned up");
                 }
                 UpstreamTrust.TestMetadata=version=>metadata;
@@ -1056,6 +1068,11 @@ namespace ZapretDesktop {
                                 string snapshot=Path.Combine(folder,"verified-snapshot");Directory.CreateDirectory(snapshot);EngineHost.WriteSnapshot(snapshot,EngineHost.ReadInputs(store.Current),false);Strategy.ValidateEngine(snapshot);
                                 Assert((string)Trust.VerifyEngine(snapshot)["version"]==version,"Every strategy parses and the privileged snapshot passes trust verification");
                                 if(version=="2.0.0") {
+                                    foreach(var scope in new[]{new ScopeOptions(),new ScopeOptions{Discord=false},new ScopeOptions{YouTube=false,Voice=true}}) {
+                                        ServiceScope.Write(snapshot,scope);
+                                        foreach(string name in Store.Strategies(snapshot))
+                                            Assert(!Strategy.NeedsTcpTimestamps(Strategy.Arguments(snapshot,name)),"Restricted v2 strategy cannot change Windows timestamps: "+name);
+                                    }
                                     ServiceScope.Write(snapshot,new ScopeOptions{YouTube=true,Discord=false});
                                     Strategy.ValidateEngine(snapshot);
                                     string[] command=Strategy.Split(StartupService.Command(snapshot,"general.bat")).ToArray();
