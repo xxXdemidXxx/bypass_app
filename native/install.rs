@@ -10,7 +10,11 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::*};
+use windows_sys::Win32::{
+    Foundation::{HANDLE, WAIT_OBJECT_0},
+    Storage::FileSystem::FILE_SHARE_READ,
+    System::Threading::*,
+};
 fn validate(dir: &Path) -> Result<String> {
     let proof = read(&dir.join(PROOF), 1048576)?;
     let release = verified(&read(&dir.join("release-proof.json"), 1048576)?)?;
@@ -119,6 +123,37 @@ pub(super) fn check_target(target: &Path) -> Result<()> {
     ensure!(allowed, "Запустите ByPass.exe из папки приложения");
     plain(target)
 }
+
+const RESTART: &str = "После запуска файл ByPass переместили или заменили. Выберите «Выйти» в трее и снова откройте ByPass.";
+
+fn check_image(process: HANDLE, target: &Path) -> Result<()> {
+    let mut buf = [0; 32768];
+    let mut len = buf.len() as u32;
+    if unsafe { QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut len) } == 0 {
+        return Err(std::io::Error::last_os_error())
+            .context("Не удалось проверить путь запущенного ByPass");
+    }
+    ensure!(
+        Path::new(&String::from_utf16(&buf[..len as usize])?) == target,
+        "{RESTART}"
+    );
+    Ok(())
+}
+
+// current_exe can still report the original launch path after the running
+// image has been renamed. Pin the target until the installer takes over.
+pub(super) fn lock_current() -> Result<fs::File> {
+    let target = std::env::current_exe()?;
+    check_target(&target)?;
+    let locked = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&target)
+        .context("Не удалось открыть файл ByPass для обновления. Перезапустите приложение.")?;
+    check_image(unsafe { GetCurrentProcess() }, &target)?;
+    Ok(locked)
+}
+
 pub(super) fn wait_for_parent<'a>(dir: &Path, pid: u32, target: &'a Path) -> Result<&'a Path> {
     plain(dir)?;
     check_target(target)?;
@@ -136,13 +171,7 @@ pub(super) fn wait_for_parent<'a>(dir: &Path, pid: u32, target: &'a Path) -> Res
     };
     ensure!(!raw.is_null(), "Нет родительского процесса");
     let parent = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(raw) };
-    let mut buf = [0; 32768];
-    let mut len = 32768;
-    ensure!(
-        unsafe { QueryFullProcessImageNameW(raw, 0, buf.as_mut_ptr(), &mut len) } != 0
-            && Path::new(&String::from_utf16(&buf[..len as usize])?) == target,
-        "Неизвестный процесс"
-    );
+    check_image(raw, target)?;
     write(&dir.join("ready"), b"1")?;
     ensure!(
         unsafe { WaitForSingleObject(parent.as_raw_handle(), 30000) } == WAIT_OBJECT_0,
@@ -191,4 +220,53 @@ fn replace_native(dir: &Path, target: &Path, root: &Path, args: &[String]) -> Re
         return Err(e);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_image_replaced_before_update() -> Result<()> {
+        // Run this test in a disposable copy so only the parent test renames files.
+        const PROBE: &str = "BYPASS_TEST_RUNNING_IMAGE";
+        if std::env::var_os(PROBE).is_some() {
+            drop(lock_current()?);
+            println!("ready to rename");
+            std::io::Write::flush(&mut std::io::stdout())?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            ensure!(line.trim() == "replaced");
+            assert_eq!(lock_current().unwrap_err().to_string(), RESTART);
+            return Ok(());
+        }
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::Stdio;
+        let dir = Scratch(crate::test_dir());
+        let target = dir.0.join("ByPass.exe");
+        fs::copy(std::env::current_exe()?, &target)?;
+        let mut child = Command::new(&target)
+            .args([
+                "--exact",
+                "install::tests::running_image_replaced_before_update",
+                "--nocapture",
+            ])
+            .env(PROBE, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let mut lines = output.lines();
+        ensure!(
+            lines.any(|line| line.is_ok_and(|line| line.ends_with("ready to rename"))),
+            "probe failed before rename"
+        );
+        fs::rename(&target, dir.0.join("ByPass.exe.bak"))?;
+        write(&target, b"newer copy")?;
+        writeln!(child.stdin.take().unwrap(), "replaced")?;
+        let rest = lines.collect::<std::io::Result<Vec<_>>>()?;
+        ensure!(child.wait()?.success(), "probe failed: {rest:?}");
+        assert_eq!(fs::read(&target)?, b"newer copy");
+        Ok(())
+    }
 }

@@ -495,6 +495,9 @@ impl Worker {
                 }
             )),
             Task::Find(shell) => {
+                if shell {
+                    drop(install::lock_current()?);
+                }
                 let Some(a) = latest(shell, None, c)? else {
                     self.msg("Нет более новой версии ByPass");
                     self.emit(Event::Release(shell, None));
@@ -522,6 +525,7 @@ impl Worker {
                 self.run(Task::Update(true, Some(a), true), s, c)?;
             }
             Task::Legacy => {
+                let _target = install::lock_current()?;
                 self.emit(Event::Progress(
                     "Проверяю подпись ByPass 0.7.1 и .NET Framework".into(),
                 ));
@@ -538,6 +542,7 @@ impl Worker {
                 self.emit(Event::Exit);
             }
             Task::Update(shell, asset, manual) => {
+                let _target = shell.then(install::lock_current).transpose()?;
                 let data = asset
                     .as_ref()
                     .map(|a| {
@@ -548,6 +553,7 @@ impl Worker {
                     .transpose()?;
                 check_cancel(c)?;
                 if shell {
+                    self.emit(Event::Progress("Проверяю подпись обновления ByPass".into()));
                     let dir = install::stage(
                         &self.root,
                         asset.as_ref().context("Нет выпуска")?,
