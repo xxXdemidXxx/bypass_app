@@ -4,7 +4,7 @@ mod tests;
 use super::{shortcut::Shortcut, Action, GREEN};
 use crate::windows::wide;
 use anyhow::{ensure, Result};
-use eframe::egui::{Context, IconData};
+use eframe::egui::{Color32, Context, IconData, SystemTheme, ViewportCommand};
 use image::{codecs::png::PngEncoder, ImageEncoder};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
@@ -15,7 +15,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Gdi::InvalidateRect,
+    Graphics::{Dwm::*, Gdi::InvalidateRect},
     UI::{Shell::*, WindowsAndMessaging::*},
 };
 
@@ -23,6 +23,55 @@ const TRAY: u32 = WM_APP + 0x425;
 const STATUS: u32 = TRAY + 1;
 const ID: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT + 1;
+
+fn window_handle(window: &impl HasWindowHandle) -> Result<HWND> {
+    let RawWindowHandle::Win32(win) = window
+        .window_handle()
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .as_raw()
+    else {
+        anyhow::bail!("Нет окна Windows")
+    };
+    Ok(win.hwnd.get() as HWND)
+}
+
+pub(super) fn style_frame(ctx: &Context, window: &impl HasWindowHandle) {
+    if let Ok(hwnd) = window_handle(window) {
+        dark_frame(ctx, hwnd);
+    }
+}
+
+fn dark_frame(ctx: &Context, hwnd: HWND) {
+    apply_frame_colors(ctx, |attribute, value| unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            attribute as u32,
+            (&value as *const u32).cast(),
+            size_of::<u32>() as u32,
+        ) >= 0
+    });
+}
+
+fn apply_frame_colors(ctx: &Context, mut set: impl FnMut(DWMWINDOWATTRIBUTE, u32) -> bool) {
+    // Set the native frame before first show. Older Windows 10 builds used 19.
+    if !set(DWMWA_USE_IMMERSIVE_DARK_MODE, 1) {
+        set(19, 1);
+    }
+    let rgb = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
+    let style = ctx.global_style();
+    let v = &style.visuals;
+    if set(DWMWA_CAPTION_COLOR, rgb(v.window_fill)) {
+        set(DWMWA_TEXT_COLOR, rgb(Color32::WHITE));
+        set(
+            DWMWA_BORDER_COLOR,
+            rgb(v.widgets.noninteractive.bg_stroke.color),
+        );
+    } else {
+        // Windows 10 has no per-window caption colors. Let winit apply its
+        // dark non-client theme as well, including the system buttons.
+        ctx.send_viewport_cmd(ViewportCommand::SetTheme(SystemTheme::Dark));
+    }
+}
 
 // The same two images are used for the app, both sizes of window icon and the tray.
 pub(super) fn bears(source: IconData) -> [IconData; 2] {
@@ -98,6 +147,7 @@ struct Hook {
     icons: [Icon; 2],
     online: Cell<bool>,
     reset_icons: Cell<bool>,
+    reset_frame: Cell<bool>,
     registered: Cell<bool>,
     taskbar_created: u32,
 }
@@ -261,6 +311,12 @@ unsafe extern "system" fn proc(
         hook.reset_icons.set(true);
         hook.ctx.request_repaint();
     }
+    // winit reapplies the system preference while handling WM_SETTINGCHANGE.
+    // Restore the frame afterwards, outside the native message handler.
+    if matches!(msg, WM_SETTINGCHANGE | WM_DWMCOMPOSITIONCHANGED) {
+        hook.reset_frame.set(true);
+        hook.ctx.request_repaint();
+    }
     if msg == TRAY {
         match lp as u32 & 0xffff {
             WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_SELECT | KEY_SELECT => {
@@ -291,14 +347,7 @@ pub(super) struct Shell {
 }
 impl Shell {
     pub fn new(cc: &eframe::CreationContext<'_>, images: &[IconData; 2]) -> Result<Self> {
-        let RawWindowHandle::Win32(win) = cc
-            .window_handle()
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-            .as_raw()
-        else {
-            anyhow::bail!("Нет окна Windows")
-        };
-        let hwnd = win.hwnd.get() as HWND;
+        let hwnd = window_handle(cc)?;
         let (sender, actions) = channel();
         let (status, inbox) = channel();
         let hook = Box::new(Hook {
@@ -311,6 +360,7 @@ impl Shell {
             icons: [Icon::new(&images[0])?, Icon::new(&images[1])?],
             online: Cell::new(false),
             reset_icons: Cell::new(false),
+            reset_frame: Cell::new(false),
             registered: Cell::new(false),
             taskbar_created: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
         });
@@ -378,6 +428,9 @@ impl Shell {
         })
     }
     pub fn sync(&self) -> Option<String> {
+        if self.hook.reset_frame.replace(false) {
+            dark_frame(&self.hook.ctx, self.hook.hwnd);
+        }
         if self.hook.reset_icons.get() {
             self.hook.window_icons();
         }

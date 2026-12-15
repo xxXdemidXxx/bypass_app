@@ -87,6 +87,9 @@ fn dialog(ctx: &Context, name: &str) -> Modal {
         )
 }
 fn scheme(ctx: &Context, s: &Settings) {
+    // eframe delivers the system theme with the first frame, after App::new.
+    // Pin dark mode and give both of egui's style slots the same ByPass palette.
+    ctx.set_theme(Theme::Dark);
     let mut visuals = Visuals::dark();
     let (base, panel, button) = match s.visual_theme.as_str() {
         "midnight" | "ocean" => ([9, 17, 32], [17, 31, 53], [34, 54, 78]),
@@ -106,8 +109,8 @@ fn scheme(ctx: &Context, s: &Settings) {
     visuals.selection.bg_fill = Color32::from_rgb(115, 81, 35);
     visuals.selection.stroke = Stroke::new(1.5_f32, GOLD);
     visuals.hyperlink_color = GOLD;
-    ctx.global_style_mut(|v| {
-        v.visuals = visuals;
+    ctx.all_styles_mut(|v| {
+        v.visuals = visuals.clone();
         v.spacing.item_spacing = vec2(10., 10.);
         v.spacing.button_padding = vec2(13., 7.);
         v.spacing.interact_size.y = 26.;
@@ -226,6 +229,8 @@ impl App {
         preview: bool,
     ) -> Self {
         let ctx = &cc.egui_ctx;
+        scheme(ctx, &s);
+        shell::style_frame(ctx, cc);
         let mut log = Journal::default();
         let tray = if preview {
             None
@@ -272,7 +277,6 @@ impl App {
                 pending.push_back(Task::Find(false));
             }
         }
-        scheme(ctx, &s);
         let mut this = Self {
             root,
             s,
@@ -1322,6 +1326,9 @@ impl App {
     }
 }
 impl eframe::App for App {
+    fn clear_color(&self, visuals: &Visuals) -> [f32; 4] {
+        visuals.window_fill.to_normalized_gamma_f32()
+    }
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         if self.exiting {
             return;
@@ -1384,7 +1391,7 @@ impl eframe::App for App {
         }
         self.wake_pending(ctx);
     }
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         // Windows doesn't always report a hidden HWND as occluded to winit.
         if self.exiting
             || self.hide
@@ -1403,7 +1410,13 @@ impl eframe::App for App {
                 self.s = before;
                 self.fail(e);
             } else {
-                scheme(ui.ctx(), &self.s);
+                if self.s.visual_theme != before.visual_theme
+                    || self.s.reduce_motion != before.reduce_motion
+                {
+                    scheme(ui.ctx(), &self.s);
+                    shell::style_frame(ui.ctx(), frame);
+                    ui.ctx().request_repaint();
+                }
                 if self.s.scope() != before.scope()
                     || self.s.voice != before.voice
                     || self.s.strict_scope != before.strict_scope
@@ -1433,14 +1446,11 @@ impl App {
 pub fn launch(root: PathBuf, s: Settings, args: &[String], preview: bool) -> Result<()> {
     // eframe creates the client hidden. Warm up the renderer while the native
     // overlay plays, then let the first paint reveal the client.
-    let splash = if !preview && !args.iter().any(|a| a == "--tray") && !s.reduce_motion {
+    let splash = crate::splash::enabled(preview, args, s.reduce_motion).then(|| {
         std::thread::Builder::new()
             .name("ByPass intro".into())
             .spawn(crate::splash::show)
-            .ok()
-    } else {
-        None
-    };
+    });
     let icon = eframe::icon_data::from_png_bytes(intro::BEAR).context("Ошибка чтения значка")?;
     let icons = shell::bears(icon);
     let options = eframe::NativeOptions {
@@ -1459,10 +1469,16 @@ pub fn launch(root: PathBuf, s: Settings, args: &[String], preview: bool) -> Res
         "ByPass",
         options,
         Box::new(move |cc| {
-            if let Some(handle) = splash {
-                let _ = handle.join();
+            let result = splash.map_or(Ok(()), |thread| {
+                thread?
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Поток заставки завершился с ошибкой"))?
+            });
+            let mut app = App::new(cc, icons, root, s, args, preview);
+            if let Err(error) = result {
+                app.log.push(format!("Заставка · {error:#}"), true);
             }
-            Ok(Box::new(App::new(cc, icons, root, s, args, preview)))
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))

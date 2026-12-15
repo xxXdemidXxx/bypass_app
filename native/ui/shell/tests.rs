@@ -13,6 +13,76 @@ fn images() -> [IconData; 2] {
 }
 
 #[test]
+fn palette_survives_first_frame_and_system_theme_changes() {
+    use egui::{Color32, Theme};
+    let ctx = Context::default();
+    for (name, base, panel, button) in [
+        ("graphite", [16, 18, 24], [26, 29, 38], [42, 47, 60]),
+        ("midnight", [9, 17, 32], [17, 31, 53], [34, 54, 78]),
+        ("black", [0, 0, 0], [14, 14, 16], [42, 42, 45]),
+        ("light", [16, 18, 24], [26, 29, 38], [42, 47, 60]),
+    ] {
+        let settings = Settings {
+            visual_theme: name.into(),
+            ..Default::default()
+        };
+        crate::ui::scheme(&ctx, &settings);
+        assert!(ctx.style_of(Theme::Light).visuals.dark_mode);
+        assert_eq!(
+            ctx.style_of(Theme::Light).visuals,
+            ctx.style_of(Theme::Dark).visuals
+        );
+        for system in [
+            Some(Theme::Light),
+            Some(Theme::Dark),
+            None,
+            Some(Theme::Light),
+        ] {
+            let input = egui::RawInput {
+                system_theme: system,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                assert_eq!(ui.ctx().system_theme(), system);
+                assert_eq!(ui.ctx().theme(), Theme::Dark);
+                let v = ui.visuals();
+                let rgb = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+                assert_eq!(v.window_fill, rgb(base));
+                assert_eq!(v.panel_fill, rgb(panel));
+                assert_eq!(v.widgets.inactive.weak_bg_fill, rgb(button));
+                assert_eq!(v.hyperlink_color, crate::ui::GOLD);
+            });
+        }
+    }
+}
+
+#[test]
+fn windows_10_frame_without_custom_caption_colors() {
+    for supported in [19, DWMWA_USE_IMMERSIVE_DARK_MODE] {
+        let ctx = Context::default();
+        let mut dark = false;
+        apply_frame_colors(&ctx, |attr, value| {
+            if attr == supported {
+                dark = value == 1;
+                true
+            } else {
+                assert!(matches!(
+                    attr,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE | DWMWA_CAPTION_COLOR
+                ));
+                false
+            }
+        });
+        assert!(dark);
+        let output = ctx.run_ui(Default::default(), |_| {});
+        assert!(output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, ViewportCommand::SetTheme(SystemTheme::Dark))));
+    }
+}
+
+#[test]
 fn three_connection_controls() {
     let dir = crate::test_dir();
     let ctx = Context::default();
@@ -111,6 +181,43 @@ fn check_idle(ctx: &Context, phase: &str) -> Result<()> {
     Ok(())
 }
 
+fn check_frame_refresh(hwnd: HWND) -> Result<()> {
+    // DWM exposes the dark-mode flag for reading, but not the RGB attributes.
+    let dark_mode = || unsafe {
+        let mut dark = 0u32;
+        let result = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&mut dark as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        );
+        (result >= 0).then_some(dark != 0)
+    };
+    if let Some(dark) = dark_mode() {
+        ensure!(dark, "initial frame uses the light theme");
+        unsafe {
+            let off = 0u32;
+            ensure!(
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                    (&off as *const u32).cast(),
+                    size_of::<u32>() as u32,
+                ) >= 0,
+                "could not simulate a light caption"
+            );
+            ensure!(dark_mode() == Some(false), "expected light frame");
+            // WM_SETTINGCHANGE can carry a string pointer and must be sent synchronously.
+            SendMessageW(hwnd, WM_SETTINGCHANGE, 0, 0);
+        }
+        wait_for("dark caption after settings change", || {
+            dark_mode() == Some(true)
+        })?;
+        eprintln!("Dark frame restored after WM_SETTINGCHANGE");
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "opens only a dedicated test window and tray icon on an interactive Windows desktop"]
 fn restore_from_tray() {
@@ -157,6 +264,7 @@ fn restore_from_tray() {
                 let outcome = (|| -> Result<()> {
                     std::thread::sleep(Duration::from_millis(700));
                     wait_for("startup hidden", || !visible())?;
+                    check_frame_refresh(hwnd)?;
                     check_idle(&ctx, "tray startup")?;
                     let before = ctx.cumulative_pass_nr();
                     tx.send(Event::Done(Ok(())))?;

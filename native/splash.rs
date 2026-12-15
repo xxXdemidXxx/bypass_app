@@ -18,6 +18,10 @@ use windows_sys::Win32::{
 };
 
 const FPS: f32 = 50.;
+pub fn enabled(preview: bool, args: &[String], reduce_motion: bool) -> bool {
+    !preview && !reduce_motion && !args.iter().any(|a| a == "--tray")
+}
+
 struct Layer {
     window: HWND,
     dc: HDC,
@@ -79,7 +83,11 @@ impl Layer {
                 null_mut(),
                 null(),
             );
-            ensure!(!window.is_null(), "Нет окна заставки");
+            ensure!(
+                !window.is_null(),
+                "Нет окна заставки · {}",
+                std::io::Error::last_os_error()
+            );
             let mut layer = Self {
                 window,
                 dc: CreateCompatibleDC(null_mut()),
@@ -143,7 +151,8 @@ impl Layer {
                     &blend,
                     ULW_ALPHA
                 ) != 0,
-                "Не удалось показать кадр"
+                "Не удалось показать кадр · {}",
+                std::io::Error::last_os_error()
             );
         }
         Ok(())
@@ -152,9 +161,11 @@ impl Layer {
 pub fn show() -> Result<()> {
     let scene = Intro::new();
     let mut layer = Layer::new()?;
-    let start = Instant::now();
+    // The first layered update can block during graphics initialization.
+    // Don't spend the animation's time budget showing a transparent frame.
+    let mut start: Option<Instant> = None;
     loop {
-        let t = start.elapsed().as_secs_f32();
+        let t = start.map_or(0., |start| start.elapsed().as_secs_f32());
         if t >= LENGTH {
             break;
         }
@@ -184,10 +195,16 @@ pub fn show() -> Result<()> {
                         0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
                     ) != 0,
-                    "Заставка недоступна"
+                    "Заставка недоступна · {}",
+                    std::io::Error::last_os_error()
+                );
+                ensure!(
+                    IsWindowVisible(layer.window) != 0,
+                    "Окно заставки осталось скрытым"
                 );
             }
         }
+        let start = start.get_or_insert_with(Instant::now);
         let next = Duration::from_secs_f32(((t * FPS).floor() + 1.) / FPS);
         std::thread::sleep(next.saturating_sub(start.elapsed()));
     }
@@ -197,6 +214,19 @@ pub fn show() -> Result<()> {
 mod tests {
     use super::*;
     const W: u32 = 1120;
+    #[test]
+    fn desktop_intro_only_on_visible_launch() {
+        assert!(enabled(false, &[], false));
+        assert!(enabled(false, &["--connect".into()], false));
+        assert!(!enabled(
+            false,
+            &["--connect".into(), "--tray".into()],
+            false
+        ));
+        assert!(!enabled(true, &[], false));
+        assert!(!enabled(false, &[], true));
+    }
+
     #[test]
     fn standalone_fade() {
         let scene = Intro::new();
