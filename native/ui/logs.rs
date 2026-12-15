@@ -111,7 +111,7 @@ impl App {
                         job.wrap.max_width = text_rect.width();
                         job.wrap.max_rows = 1;
                         job.wrap.overflow_character = Some('…');
-                        let g = ui.fonts(|fonts| fonts.layout_job(job));
+                        let g = ui.fonts_mut(|fonts| fonts.layout_job(job));
                         p.galley(
                             text_rect.left_center() - vec2(0., g.size().y * 0.5),
                             g,
@@ -176,7 +176,7 @@ impl App {
             );
             note(ui, &e.time);
             ScrollArea::vertical()
-                .max_height((ctx.screen_rect().height() - 224.).min(330.))
+                .max_height((ctx.content_rect().height() - 224.).min(330.))
                 .show(ui, |ui| {
                     ui.set_width(576.);
                     ui.add(Label::new(&e.text).wrap().selectable(true));

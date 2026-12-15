@@ -204,7 +204,7 @@ impl App {
                 job.wrap.max_width = (choice - 70.).max(40.);
                 job.wrap.max_rows = 1;
                 job.wrap.overflow_character = Some('…');
-                let galley = ui.fonts(|fonts| fonts.layout_job(job));
+                let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
                 let clip = Rect::from_min_max(label.min, pos2(count.x - 17., label.max.y));
                 p.with_clip_rect(clip).galley(
                     label.left_center() - vec2(0., galley.size().y * 0.5),
@@ -313,7 +313,7 @@ impl App {
             if matches.is_empty() {
                 note(ui, "Совпадений нет. Измените запрос или выберите «Все».");
             }
-            let viewport_height = (ctx.screen_rect().height() - 224.).clamp(200., 357.);
+            let viewport_height = (ctx.content_rect().height() - 224.).clamp(200., 357.);
             ScrollArea::vertical()
                 .id_salt(("choices", self.group, &needle))
                 .min_scrolled_height(viewport_height)

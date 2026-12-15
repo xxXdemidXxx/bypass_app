@@ -27,7 +27,7 @@ fn three_connection_controls() {
             events,
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| app.panels(ctx));
+        let _ = ctx.run_ui(input, |ui| app.panels(ui));
     };
     let click = |app: &mut App, pos| {
         frame(app, vec![egui::Event::PointerMoved(pos)]);
@@ -78,6 +78,39 @@ fn wait_for(name: &str, check: impl Fn() -> bool) -> Result<()> {
     Ok(())
 }
 
+fn cpu_time() -> Duration {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let mut times = [FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    }; 4];
+    unsafe {
+        let [start, end, kernel, user] = &mut times;
+        assert_ne!(
+            GetProcessTimes(GetCurrentProcess(), start, end, kernel, user),
+            0
+        );
+    }
+    let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
+    Duration::from_nanos((ticks(times[2]) + ticks(times[3])) * 100)
+}
+
+fn check_idle(ctx: &Context, phase: &str) -> Result<()> {
+    std::thread::sleep(Duration::from_millis(300));
+    let passes = ctx.cumulative_pass_nr();
+    let start = cpu_time();
+    std::thread::sleep(Duration::from_secs(1));
+    let used = cpu_time() - start;
+    let frames = ctx.cumulative_pass_nr() - passes;
+    eprintln!("{phase}: {frames} passes, {used:?} CPU in 1 s");
+    ensure!(frames <= 2, "{phase}: hidden window kept animating");
+    ensure!(
+        used < Duration::from_millis(150),
+        "{phase}: hidden window used {used:?} CPU"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "opens only a dedicated test window and tray icon on an interactive Windows desktop"]
 fn restore_from_tray() {
@@ -92,7 +125,7 @@ fn restore_from_tray() {
         viewport: egui::ViewportBuilder::default().with_inner_size([850., 605.]),
         ..Default::default()
     };
-    eframe::run_native(
+    crate::ui::renderer::run(
         "ByPass tray test",
         opts,
         Box::new(move |cc| {
@@ -110,6 +143,8 @@ fn restore_from_tray() {
             app.tray = Some(shell);
             app.smoke = None;
             app.hide = true;
+            // A visible update check animates a spinner. A hidden one must go idle.
+            app.busy = Some(Task::Find(true));
             let (tx, rx) = channel();
             app.rx = rx;
             let ctx = cc.egui_ctx.clone();
@@ -122,6 +157,12 @@ fn restore_from_tray() {
                 let outcome = (|| -> Result<()> {
                     std::thread::sleep(Duration::from_millis(700));
                     wait_for("startup hidden", || !visible())?;
+                    check_idle(&ctx, "tray startup")?;
+                    let before = ctx.cumulative_pass_nr();
+                    tx.send(Event::Done(Ok(())))?;
+                    ctx.request_repaint();
+                    wait_for("worker wakeup", || ctx.cumulative_pass_nr() > before)?;
+                    check_idle(&ctx, "worker finished while hidden")?;
                     for msg in [WM_LBUTTONUP, WM_LBUTTONDBLCLK, KEY_SELECT] {
                         post(msg);
                         wait_for("restored", visible)?;
@@ -137,13 +178,29 @@ fn restore_from_tray() {
                             PostMessageW(hwnd, WM_CLOSE, 0, 0);
                         }
                         wait_for("hide on close", || !visible())?;
+                        check_idle(&ctx, "after close")?;
                     }
+                    let before = ctx.cumulative_pass_nr();
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                    wait_for("delayed wakeup", || ctx.cumulative_pass_nr() > before)?;
+                    check_idle(&ctx, "delayed redraw")?;
+                    // Launching a second copy uses SW_RESTORE without a tray callback.
+                    unsafe { ShowWindow(hwnd, SW_RESTORE) };
+                    wait_for("direct restore", visible)?;
+                    unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+                    wait_for("minimize", || unsafe { IsIconic(hwnd) != 0 })?;
+                    check_idle(&ctx, "minimized")?;
+                    unsafe { ShowWindow(hwnd, SW_RESTORE) };
+                    wait_for("restore after minimize", visible)?;
+                    unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+                    wait_for("hide after direct restore", || !visible())?;
                     tx.send(Event::Status(true, false, false))?;
                     publish(true);
                     ctx.request_repaint();
                     wait_for("update icons while hidden", || {
                         icon(ICON_BIG as _) == online && icon(ICON_SMALL as _) == online
                     })?;
+                    check_idle(&ctx, "tray with active connection")?;
                     post(NIN_SELECT);
                     wait_for("restore with active connection", visible)?;
                     tx.send(Event::Status(false, false, false))?;

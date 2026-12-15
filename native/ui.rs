@@ -1,5 +1,6 @@
 mod dashboard;
 mod logs;
+mod renderer;
 mod shell;
 mod shortcut;
 use crate::{
@@ -79,8 +80,8 @@ fn dialog(ctx: &Context, name: &str) -> Modal {
     Modal::new(id)
         .area(Modal::default_area(id).fade_in(false))
         .frame(
-            Frame::popup(&ctx.style())
-                .fill(ctx.style().visuals.panel_fill)
+            Frame::popup(&ctx.global_style())
+                .fill(ctx.global_style().visuals.panel_fill)
                 .inner_margin(20)
                 .corner_radius(16),
         )
@@ -105,7 +106,7 @@ fn scheme(ctx: &Context, s: &Settings) {
     visuals.selection.bg_fill = Color32::from_rgb(115, 81, 35);
     visuals.selection.stroke = Stroke::new(1.5_f32, GOLD);
     visuals.hyperlink_color = GOLD;
-    ctx.style_mut(|v| {
+    ctx.global_style_mut(|v| {
         v.visuals = visuals;
         v.spacing.item_spacing = vec2(10., 10.);
         v.spacing.button_padding = vec2(13., 7.);
@@ -568,7 +569,7 @@ impl App {
         }
     }
     fn home(&mut self, ui: &mut Ui) {
-        let compact = ui.ctx().screen_rect().height() < 690.;
+        let compact = ui.ctx().content_rect().height() < 690.;
         if compact {
             ui.spacing_mut().item_spacing.y = 4.;
             ui.spacing_mut().interact_size.y = 22.;
@@ -992,16 +993,17 @@ impl App {
             note(ui, "Создаёт отдельный ярлык «ByPass (статус)». Зелёная точка означает, что основное подключение активно. Windows может обновить значок с задержкой.");
         });
     }
-    fn panels(&mut self, ctx: &Context) {
-        SidePanel::left("nav")
+    fn panels(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        Panel::left("nav")
             .resizable(false)
-            .exact_width(206.)
+            .exact_size(206.)
             .frame(
                 Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
+                    .fill(root.visuals().panel_fill)
                     .inner_margin(Margin::symmetric(14, 24)),
             )
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
                     let available = self.can_toggle();
                     let logo = Image::new((self.bear[self.base as usize].id(), vec2(48., 48.)))
@@ -1136,13 +1138,13 @@ impl App {
                     note(ui, format!("ByPass  {VERSION}"));
                 });
             });
-        TopBottomPanel::bottom("status")
+        Panel::bottom("status")
             .frame(
                 Frame::new()
-                    .fill(ctx.style().visuals.window_fill)
+                    .fill(root.visuals().window_fill)
                     .inner_margin(Margin::symmetric(26, 12)),
             )
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(task) = &self.busy {
                         ui.spinner();
@@ -1197,10 +1199,10 @@ impl App {
         CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(ctx.style().visuals.window_fill)
+                    .fill(root.visuals().window_fill)
                     .inner_margin(Margin::symmetric(28, 22)),
             )
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(ink(PAGES[self.page]).size(28.));
                     if self.page == 0 {
@@ -1320,7 +1322,7 @@ impl App {
     }
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         if self.exiting {
             return;
         }
@@ -1370,16 +1372,30 @@ impl eframe::App for App {
         if let Some(warning) = self.tray.as_ref().and_then(Shell::sync) {
             self.note(warning, true);
         }
+        // eframe shows the window after first paint. Its logic pass keeps
+        // processing worker events even when the UI is hidden.
         if self.hide && ctx.cumulative_pass_nr() == 0 {
             ctx.request_repaint();
         } else if self.hide {
             self.hide = false;
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            if let Some(shell) = &self.tray {
+                shell.hide();
+            }
+        }
+        self.wake_pending(ctx);
+    }
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        // Windows doesn't always report a hidden HWND as occluded to winit.
+        if self.exiting
+            || self.hide
+            || (ui.ctx().cumulative_pass_nr() != 0 && self.tray.as_ref().is_some_and(Shell::hidden))
+        {
+            return;
         }
         let before = self.s.clone();
-        self.panels(ctx);
+        self.panels(ui);
         if let Some(n) = self.smoke {
-            self.capture(ctx, n);
+            self.capture(ui.ctx(), n);
             return;
         }
         if self.s != before {
@@ -1387,7 +1403,7 @@ impl eframe::App for App {
                 self.s = before;
                 self.fail(e);
             } else {
-                scheme(ctx, &self.s);
+                scheme(ui.ctx(), &self.s);
                 if self.s.scope() != before.scope()
                     || self.s.voice != before.voice
                     || self.s.strict_scope != before.strict_scope
@@ -1404,6 +1420,11 @@ impl eframe::App for App {
                 }
             }
         }
+        self.wake_pending(ui.ctx());
+    }
+}
+impl App {
+    fn wake_pending(&self, ctx: &Context) {
         if !self.pending.is_empty() && self.busy.is_none() && self.confirm.is_none() {
             ctx.request_repaint();
         }
@@ -1434,7 +1455,7 @@ pub fn launch(root: PathBuf, s: Settings, args: &[String], preview: bool) -> Res
             .with_icon(icons[0].clone()),
         ..Default::default()
     };
-    eframe::run_native(
+    renderer::run(
         "ByPass",
         options,
         Box::new(move |cc| {

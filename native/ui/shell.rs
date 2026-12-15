@@ -336,6 +336,17 @@ impl Shell {
     pub fn ready(&self) -> bool {
         self.hook.registered.get()
     }
+    pub fn hidden(&self) -> bool {
+        unsafe { IsWindowVisible(self.hook.hwnd) == 0 || IsIconic(self.hook.hwnd) != 0 }
+    }
+    pub fn hide(&self) {
+        // A second launch can call SW_RESTORE while winit still thinks we are
+        // hidden. Hide the HWND directly and keep the viewport in sync.
+        unsafe { ShowWindow(self.hook.hwnd, SW_HIDE) };
+        self.hook
+            .ctx
+            .send_viewport_cmd(eframe::egui::ViewportCommand::Visible(false));
+    }
     pub fn setup_shortcut(&self, icon: &IconData) -> Result<()> {
         self.hook.shortcut.replace(Some(Shortcut::new(icon)?));
         Ok(())

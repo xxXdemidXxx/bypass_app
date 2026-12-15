@@ -1,6 +1,6 @@
 [package]
 name = "bypass"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 publish = false
 
@@ -23,8 +23,8 @@ native-tls = "0.2"
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 winreg = "0.55"
 base64 = "0.22"
-eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "wgpu"] }
-wgpu = {version = "24", default-features = false, features = ["dx12"]}
+eframe = { version = "0.34.3", default-features = false, features = ["default_fonts", "wgpu_no_default_features"] }
+wgpu = {version = "29", default-features = false, features = ["std", "wgsl", "gles", "vulkan", "dx12"]}
 image = { version = "0.25", default-features = false, features = ["png"] }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls", "json", "socks"] }
@@ -33,7 +33,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 raw-window-handle = "0.6"
-windows = { version = "0.58", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
